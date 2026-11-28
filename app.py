@@ -38,7 +38,7 @@ API_KEY = (
 
 
 # Gemini model name (optional: add MODEL_NAME=... to .env to change it)
-MODEL_NAME = os.getenv("MODEL_NAME", "gemini-2.5-flash").strip()
+MODEL_NAME = os.getenv("MODEL_NAME", "gemini-3.5-flash-lite").strip()
 
 
 # ------------------------------------------------------------
