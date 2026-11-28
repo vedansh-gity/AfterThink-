@@ -40,6 +40,4 @@ AFTERTHINK AI is a website that helps kids and teens stay safe online. It uses G
 Kai and AFTERTHINK AI are AI helpers. They are not doctors or therapists. If you feel unsafe, tell a trusted grown-up right away.
 
 THANK YOU!!
- ⚠️ Important
-
-Kai and AFTERTHINK AI are AI helpers. They are not doctors or therapists. If you feel unsafe, tell a trusted grown-up right away.
+ 
