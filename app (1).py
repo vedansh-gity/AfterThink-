@@ -1,5 +1,5 @@
 """
-AFTERTHINK AI 
+AFTERTHINK AI (Gemini Edition)
 
 FEATURES INCLUDED
   1. 🌐 Multi-language  (UI in English, Hindi, Kannada, Spanish, French;
@@ -1046,10 +1046,13 @@ def build_kai_extension_zip():
     manifest = {
         "manifest_version": 3,
         "name": "Kai Anywhere - AFTERTHINK AI",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "description": "Open Kai from supported webpages with an optional Website Access Mode toggle.",
-        "permissions": ["storage"],
+        "permissions": ["storage", "tabs"],
         "host_permissions": ["<all_urls>"],
+        "background": {
+            "service_worker": "background.js"
+        },
         "content_scripts": [{
             "matches": ["<all_urls>"],
             "js": ["content.js"],
@@ -1133,48 +1136,80 @@ def build_kai_extension_zip():
     renderModeBtn();
   });
 
+  const buildTargetUrl = (rawUrl, canAccessSite, selected) => {
+    const target = new URL(rawUrl.trim());
+    if (canAccessSite) {
+      if (selected) {
+        target.searchParams.set(
+          'kai_prompt',
+          'Help me understand this selected website text safely: ' + selected.slice(0, 5000)
+        );
+      } else {
+        const pageSnippet = (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 3500);
+        target.searchParams.set(
+          'kai_prompt',
+          'Help me understand this webpage safely: ' + document.title + ' (' + location.href + ')' +
+          (pageSnippet ? ' — Excerpt: ' + pageSnippet : '')
+        );
+      }
+    } else {
+      target.searchParams.set(
+        'kai_prompt',
+        'Hi Kai! Website Access Mode is currently OFF, so I am chatting without sharing this webpage.'
+      );
+    }
+    return target.toString();
+  };
+
   askBtn.addEventListener('click', async () => {
     const prefs = await getPrefs();
     const canAccessSite = Boolean(prefs.websiteAccessMode);
     const selected = canAccessSite ? (window.getSelection()?.toString() || '').trim() : '';
-    const openedTab = window.open('about:blank', '_blank');
-    if (!openedTab) { alert('Allow pop-ups for this site to open Kai.'); return; }
 
-    let appUrl = prefs.appUrl;
+    let appUrl = (prefs.appUrl || '').trim();
     if (!appUrl) {
-      appUrl = prompt('Paste your deployed AFTERTHINK AI app URL (https://...):', '');
-      if (!appUrl) { openedTab.close(); return; }
-      appUrl = appUrl.trim();
+      const entered = prompt('Paste your deployed AFTERTHINK AI app URL (https://...):', '');
+      if (!entered) return;
+      appUrl = entered.trim();
       if (!/^https?:\/\//i.test(appUrl)) {
-        alert('Please enter a full URL beginning with https:// or http://'); openedTab.close(); return;
+        alert('Please enter a full URL beginning with https:// or http://');
+        return;
       }
       await setPrefs({ kaiAppUrl: appUrl });
     }
 
+    let finalUrl = '';
     try {
-      const target = new URL(appUrl);
-      if (canAccessSite) {
-        if (selected) {
-          target.searchParams.set(
-            'kai_prompt',
-            'Help me understand this selected website text safely: ' + selected.slice(0, 5000)
-          );
-        } else {
-          const pageSnippet = (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 3500);
-          target.searchParams.set(
-            'kai_prompt',
-            'Help me understand this webpage safely: ' + document.title + ' (' + location.href + ')' +
-            (pageSnippet ? ' — Excerpt: ' + pageSnippet : '')
-          );
-        }
-      } else {
-        target.searchParams.set(
-          'kai_prompt',
-          'Hi Kai! Website Access Mode is currently OFF, so I am chatting without sharing this webpage.'
-        );
+      finalUrl = buildTargetUrl(appUrl, canAccessSite, selected);
+    } catch (e) {
+      alert('The saved app URL is not valid. Updating URL...');
+      const resetUrl = prompt('Paste your valid deployed AFTERTHINK AI app URL (https://...):', appUrl);
+      if (!resetUrl || !/^https?:\/\//i.test(resetUrl.trim())) return;
+      appUrl = resetUrl.trim();
+      await setPrefs({ kaiAppUrl: appUrl });
+      try {
+        finalUrl = buildTargetUrl(appUrl, canAccessSite, selected);
+      } catch (e2) {
+        alert('Could not open URL.');
+        return;
       }
-      openedTab.location.href = target.toString();
-    } catch (e) { openedTab.close(); alert('The saved app URL is not valid.'); }
+    }
+
+    try {
+      chrome.runtime.sendMessage({ type: 'OPEN_KAI_TAB', url: finalUrl }, (res) => {
+        if (chrome.runtime.lastError || !res || !res.ok) {
+          const link = document.createElement('a');
+          link.href = finalUrl;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        }
+      });
+    } catch (e) {
+      window.open(finalUrl, '_blank', 'noopener,noreferrer');
+    }
   });
 
   dock.appendChild(modeBtn);
@@ -1198,7 +1233,8 @@ The extension opens your own deployed AFTERTHINK AI app in a new tab; it does no
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("manifest.json", json.dumps(manifest, indent=2))
-        archive.writestr("content.js", content_js)
+        archive.writestr("background.js", background_js)
+        archive.writestr("content.js", content.js)
         archive.writestr("README.txt", readme)
     return output.getvalue()
 
