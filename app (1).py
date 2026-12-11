@@ -42,8 +42,8 @@ HISTORY_PATH = Path(__file__).resolve().parent / "afterthink_history.json"
 
 API_KEY = st.secrets.get("GEMINI_API_KEY", "").strip()
 
-MODEL_NAME = st.secrets.get("GEMINI_MODEL", "gemini-3.8-flash").strip()
-TTS_MODEL = st.secrets.get("GEMINI_TTS_MODEL", "gemini-3.8-flash-tts").strip()
+MODEL_NAME = st.secrets.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+TTS_MODEL = st.secrets.get("GEMINI_TTS_MODEL", "gemini-3.8-flash-lite-tts").strip()
 TTS_VOICE = st.secrets.get("GEMINI_TTS_VOICE", "Aoede").strip()
 
 MAX_AUDIO_MB = 10
