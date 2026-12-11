@@ -16,6 +16,7 @@ Install:
 import io
 import re
 import json
+import wave
 import hashlib
 from datetime import datetime
 from pathlib import Path
@@ -52,10 +53,6 @@ MAX_HISTORY = 200
 
 # ------------------------------------------------------------
 # 🌐 LANGUAGES
-# Display name -> language name sent to the AI.
-# The screen text (UI) is translated for the languages in UI below;
-# the other languages still get AI replies in their language,
-# with the buttons/headings shown in English.
 # ------------------------------------------------------------
 LANGUAGES = {
     "English": "English",
@@ -661,7 +658,7 @@ UI = {
 
 
 # ------------------------------------------------------------
-# 🌐 LANGUAGE PICKER (first thing in the sidebar)
+# 🌐 LANGUAGE PICKER
 # ------------------------------------------------------------
 lang_display = st.sidebar.selectbox(
     UI["English"]["lang_label"],
@@ -708,7 +705,6 @@ blur_cards = st.sidebar.checkbox(t("frosted"), value=True)
 st.sidebar.markdown("---")
 st.sidebar.subheader(t("dna_filter"))
 
-# internal keys -> keywords to look for
 ALL_CATEGORIES = {
     "passwords": ["password", "otp", "pin"],
     "contact": ["phone number", "address", "email"],
@@ -833,7 +829,6 @@ def save_history_file():
 if "history" not in st.session_state:
     st.session_state.history = load_history_file() if persist_history else []
 elif persist_history and not st.session_state.get("history_loaded_from_file"):
-    # user just switched saving on: merge the file's old entries in once
     old = load_history_file()
     st.session_state.history = (old + st.session_state.history)[-MAX_HISTORY:]
     st.session_state.history_loaded_from_file = True
@@ -843,7 +838,7 @@ def log_history(feature, user_input, output):
     """Store a text-only record of what the user did."""
     st.session_state.history.append({
         "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
-        "feature": feature,            # internal key like "f_emotion"
+        "feature": feature,
         "language": lang_display,
         "input": (user_input or "")[:400],
         "output": (output or "")[:800],
@@ -857,14 +852,52 @@ def log_history(feature, user_input, output):
 # ------------------------------------------------------------
 @st.cache_resource
 def _cached_gemini_client(key: str):
-    return genai.Client(api_key=key)
+    return genai.Client(
+        api_key=key,
+        http_options=types.HttpOptions(api_version="v1beta"),
+    )
 
 
 def get_client():
-    """Return a cached Gemini client when an API key is configured."""
+    """Return a cached v1beta Gemini client when an API key is configured."""
     if not key_is_set:
         return None
     return _cached_gemini_client(api_key)
+
+
+def _pcm_to_wav_bytes(pcm_bytes: bytes, sample_rate: int = 24000, channels: int = 1, sample_width: int = 2) -> bytes:
+    """Wrap raw 16-bit signed PCM audio bytes in a standard WAV container."""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(channels)
+        wf.setsampwidth(sample_width)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm_bytes)
+    return buf.getvalue()
+
+
+def _normalize_audio_payload(raw_bytes: bytes, mime: str):
+    """Ensure raw PCM/L16 audio has a WAV header so browsers can play it."""
+    if not isinstance(raw_bytes, (bytes, bytearray)):
+        raw_bytes = bytes(raw_bytes)
+    data = bytes(raw_bytes)
+    clean_mime = (mime or "audio/wav").split(";")[0].strip().lower()
+
+    if data.startswith(b"RIFF") and data[8:12] == b"WAVE":
+        return data, "audio/wav"
+
+    sample_rate = 24000
+    rate_match = re.search(r"rate=(\d+)", (mime or "").lower())
+    if rate_match:
+        try:
+            sample_rate = int(rate_match.group(1))
+        except ValueError:
+            sample_rate = 24000
+
+    if clean_mime in ("audio/l16", "audio/pcm", "application/octet-stream", "") or clean_mime.startswith("audio/l16") or clean_mime.startswith("audio/pcm"):
+        return _pcm_to_wav_bytes(data, sample_rate=sample_rate), "audio/wav"
+
+    return data, clean_mime
 
 
 def _image_to_part(image):
@@ -950,7 +983,7 @@ def ask_kai(history):
 
 
 def speak_kai(text_to_speak):
-    """Generate speech for Kai using Gemini text-to-speech."""
+    """Generate speech for Kai using Gemini TTS."""
     client = get_client()
     if client is None or not text_to_speak.strip():
         return None
@@ -976,7 +1009,7 @@ def speak_kai(text_to_speak):
                 inline = getattr(part, "inline_data", None)
                 if inline and getattr(inline, "data", None):
                     mime = getattr(inline, "mime_type", "") or "audio/wav"
-                    return inline.data, mime
+                    return _normalize_audio_payload(inline.data, mime)
         return None
     except Exception as error:
         st.warning(f"Kai could not create the voice reply ({type(error).__name__}). Please try again.")
@@ -1088,13 +1121,10 @@ card_blur = "blur(10px)" if blur_cards else "none"
 
 css = """
 <style>
-/* ---------- ALWAYS DARK MODE ---------- */
 :root { color-scheme: dark; }
 html, body, .stApp { color-scheme: dark; }
 header[data-testid="stHeader"] { background: transparent !important; }
 
-
-/* ---------- ANIMATED GRADIENT BACKGROUND (with a dark layer on top) ---------- */
 .stApp {
     background:
         linear-gradient(rgba(5, 5, 20, 0.55), rgba(5, 5, 20, 0.55)),
@@ -1113,16 +1143,12 @@ header[data-testid="stHeader"] { background: transparent !important; }
     100% { background-position: 300% 50%; }
 }
 
-
-/* Sidebar gradient */
 section[data-testid="stSidebar"] {
     background: linear-gradient(180deg, rgba(0,0,0,0.80), __C2__AA, rgba(0,0,0,0.80));
     backdrop-filter: blur(8px);
     border-right: 1px solid rgba(255,255,255,0.12);
 }
 
-
-/* Hero banner: moving gradient + glow + CSS filter */
 .hero {
     padding: 28px 24px;
     border-radius: 20px;
@@ -1147,8 +1173,6 @@ section[data-testid="stSidebar"] {
 }
 .hero p { color: #f5f3ff; margin: 6px 0 0 0; font-size: 1.05rem; }
 
-
-/* Section headers with moving gradient text */
 .stApp h2 {
     background: linear-gradient(90deg, #ffffff, __C3__, #fde68a, #ffffff);
     background-size: 300% 100%;
@@ -1158,14 +1182,10 @@ section[data-testid="stSidebar"] {
     -webkit-text-fill-color: transparent;
 }
 
-
-/* Normal text readable on dark gradient */
 .stApp, .stApp p, .stApp label, .stMarkdown, .stCaption {
     color: #f8fafc !important;
 }
 
-
-/* Dark glass text areas, text boxes and select boxes (blur filter) */
 div[data-baseweb="textarea"], div[data-baseweb="select"] > div,
 div[data-baseweb="input"] > div {
     background: rgba(10, 10, 30, 0.55) !important;
@@ -1181,8 +1201,6 @@ div[data-baseweb="select"] > div:focus-within {
 }
 textarea, input { color: #ffffff !important; }
 
-
-/* Upload boxes + audio recorder as dark glass cards */
 div[data-testid="stFileUploader"] section,
 div[data-testid="stAudioInput"] {
     background: rgba(10, 10, 30, 0.50) !important;
@@ -1197,8 +1215,6 @@ div[data-testid="stExpander"] {
     border: 1px solid rgba(255,255,255,0.18);
 }
 
-
-/* Alert boxes as dark glass cards with a glowing gradient edge */
 div[data-testid="stAlert"] {
     background: rgba(10, 10, 30, 0.50) !important;
     backdrop-filter: __BLUR__;
@@ -1207,8 +1223,6 @@ div[data-testid="stAlert"] {
     box-shadow: 0 4px 18px rgba(0,0,0,0.35);
 }
 
-
-/* Kai chat bubbles as dark glass cards */
 div[data-testid="stChatMessage"] {
     background: rgba(10, 10, 30, 0.50);
     backdrop-filter: __BLUR__;
@@ -1220,15 +1234,11 @@ div[data-testid="stForm"] {
     border-radius: 16px;
 }
 
-
-/* Gradient progress bar (privacy risk meter) */
 .stProgress > div > div > div > div,
 div[data-testid="stProgress"] div[role="progressbar"] > div {
     background: linear-gradient(90deg, #34d399, #fbbf24, #f87171) !important;
 }
 
-
-/* Gradient buttons with moving colors + hover glow */
 div.stButton > button, div[data-testid="stFormSubmitButton"] > button,
 div[data-testid="stDownloadButton"] > button {
     background: linear-gradient(90deg, #8b5cf6, #ec4899, #f59e0b, #8b5cf6);
@@ -1249,16 +1259,12 @@ div[data-testid="stDownloadButton"] > button:hover {
     color: white;
 }
 
-
-/* Gradient divider */
 hr {
     border: 0 !important;
     height: 2px !important;
     background: linear-gradient(90deg, transparent, __C3__, __C2__, transparent) !important;
 }
 
-
-/* Gradient scrollbar */
 ::-webkit-scrollbar { width: 10px; }
 ::-webkit-scrollbar-track { background: rgba(0,0,0,0.3); }
 ::-webkit-scrollbar-thumb {
@@ -1404,7 +1410,6 @@ if st.button(t("btn_understand")):
                 lines.append(part)
             output = " ".join(lines)
         else:
-            # Original keyword logic (fallback)
             message = full_situation.lower()
             if any(word in message for word in
                    ["pressure", "force", "must", "threat",
@@ -1464,7 +1469,7 @@ if st.button(t("btn_futures")):
                     " | ".join([a, b, c]))
 
 
-# FEATURE 3: DIGITAL DNA (uses the sidebar scan filter + AI review)
+# FEATURE 3: DIGITAL DNA
 st.header(t("h3"))
 
 post = st.text_area(
@@ -1535,7 +1540,6 @@ if st.button(t("btn_dna")):
                 st.info(t("safer") + safer)
                 output_parts.append(t("safer") + safer)
         elif found:
-            # Simple gradient risk meter (fallback)
             risk = min(len(found) / 4, 1.0)
             label = t("risk_level", pct=int(risk * 100))
             st.progress(risk, text=label)
@@ -1613,13 +1617,11 @@ st.header(t("h6"))
 
 st.info(t("kai_intro"))
 
-# Kai remembers the chat while the page is open
 if "kai_chat" not in st.session_state:
     st.session_state.kai_chat = []
 if "kai_alert" not in st.session_state:
     st.session_state.kai_alert = False
 
-# Quick-start buttons
 starter_choice = None
 starter_cols = st.columns(2)
 for i in range(4):
@@ -1627,7 +1629,6 @@ for i in range(4):
     if starter_cols[i % 2].button(starter_text, key=f"kai_starter_{i}"):
         starter_choice = starter_text
 
-# Message box (clears after sending)
 with st.form("kai_form", clear_on_submit=True):
     typed = st.text_input(
         t("kai_input"),
@@ -1660,11 +1661,9 @@ if user_message:
 if st.session_state.kai_alert:
     st.error(t("kai_alert"))
 
-# Show the whole chat (Kai says hello first)
 with st.chat_message("assistant", avatar="🤖"):
     st.write(t("kai_greeting"))
 
-# Kai uses Gemini text-to-speech when Speak is clicked.
 if "kai_audio" not in st.session_state:
     st.session_state.kai_audio = {}
 
