@@ -1,41 +1,34 @@
 """
-AFTERTHINK AI
+AFTERTHINK AI (Gemini Edition)
 
 FEATURES INCLUDED
   1. 🌐 Multi-language  (UI in English, Hindi, Kannada, Spanish, French;
                          AI replies in 11 languages)
   2. 📜 Usage history   (session history + optional save to a file + download)
-  3. 🖼️ Picture upload  (screenshots / pictures are sent to OpenAI)
+  3. 🖼️ Picture upload  (screenshots / pictures are sent to Gemini)
   4. 🎙️ Audio           (record with the microphone OR upload / drag-and-drop
                          an audio file; it is transcribed and used as input)
 
 Install:
-    pip install "streamlit>=1.39" "openai>=1.70" pillow
-(Streamlit 1.39+ is needed for the microphone recorder. Older versions still
-work, but only with audio-file upload.)
+    pip install "streamlit>=1.39" "google-genai>=3.9.0" pillow
 """
 
 import io
 import re
 import json
-import base64
 import hashlib
 from datetime import datetime
 from pathlib import Path
 
 import streamlit as st
-from openai import OpenAI
-import PIL
+from google import genai
+from google.genai import types
 from PIL import Image
 
 
 # ------------------------------------------------------------
-# 🌙 DARK MODE: put the included config.toml inside a folder named
-# ".streamlit" next to this file, so Streamlit is always dark.
-# (The CSS below also keeps the page dark.)
+# 🌙 DARK MODE: put config.toml inside ".streamlit" next to app.py.
 # ------------------------------------------------------------
-
-# APP TITLE (must be the first Streamlit call)
 st.set_page_config(
     page_title="AFTERTHINK AI",
     page_icon="🛡️"
@@ -43,16 +36,15 @@ st.set_page_config(
 
 
 # ------------------------------------------------------------
-# 🔑 LOAD API KEY FROM STREAMLIT SECRETS
+# 🔑 LOAD API KEY & MODEL SETTINGS FROM STREAMLIT SECRETS
 # ------------------------------------------------------------
 HISTORY_PATH = Path(__file__).resolve().parent / "afterthink_history.json"
 
-API_KEY = st.secrets.get("OPENAI_API_KEY", "").strip()
+API_KEY = st.secrets.get("GEMINI_API_KEY", "").strip()
 
-# OpenAI models
-MODEL_NAME = st.secrets.get("OPENAI_MODEL", "gpt-4o-mini").strip()
-TTS_MODEL = st.secrets.get("OPENAI_TTS_MODEL", "gpt-4o-mini-tts").strip()
-TTS_VOICE = st.secrets.get("OPENAI_TTS_VOICE", "coral").strip()
+MODEL_NAME = st.secrets.get("GEMINI_MODEL", "gemini-3.8-flash").strip()
+TTS_MODEL = st.secrets.get("GEMINI_TTS_MODEL", "gemini-3.8-flash-tts").strip()
+TTS_VOICE = st.secrets.get("GEMINI_TTS_VOICE", "Aoede").strip()
 
 MAX_AUDIO_MB = 10
 MAX_HISTORY = 200
@@ -93,8 +85,8 @@ UI = {
         "cat_contact": "Contact details",
         "cat_school": "School / place",
         "ai_settings": "🤖 AI settings",
-        "ai_on": "AI mode on ✨ (key loaded from Streamlit secrets)",
-        "ai_no_key": "No OPENAI_API_KEY found in Streamlit secrets. The app uses simple keyword mode.",
+        "ai_on": "AI mode on ✨ (Gemini key loaded from Streamlit secrets)",
+        "ai_no_key": "No GEMINI_API_KEY found in Streamlit secrets. The app uses simple keyword mode.",
         "history_settings": "📜 History",
         "save_history": "Save history on this device (file)",
         "save_history_help": "Off by default. Only turn this on if you are the only person using this computer.",
@@ -174,7 +166,7 @@ UI = {
         "kai_input": "Talk to Kai...",
         "kai_ph": "Example: Someone keeps leaving me out of our group chat",
         "send": "Send 💬",
-        "kai_need_key": "I need the OPENAI_API_KEY in Streamlit secrets to chat. 🔑 Until then, remember: pause, do not reply, and tell a grown-up you trust. 💜",
+        "kai_need_key": "I need GEMINI_API_KEY in Streamlit secrets to chat. 🔑 Until then, remember: pause, do not reply, and tell a grown-up you trust. 💜",
         "kai_fail": "Oh no, I had a problem and could not answer. 😕 Please try again in a moment.",
         "kai_problem": "Kai had a problem. ({err})",
         "kai_typing": "Kai is typing...",
@@ -210,8 +202,8 @@ UI = {
         "cat_contact": "संपर्क जानकारी",
         "cat_school": "स्कूल / जगह",
         "ai_settings": "🤖 AI सेटिंग्स",
-        "ai_on": "AI मोड चालू ✨ (की Streamlit secrets से मिली)",
-        "ai_no_key": "Streamlit secrets में OPENAI_API_KEY नहीं मिली। ऐप सरल कीवर्ड मोड में चलेगा।",
+        "ai_on": "AI मोड चालू ✨ (Gemini की Streamlit secrets से मिली)",
+        "ai_no_key": "Streamlit secrets में GEMINI_API_KEY नहीं मिली। ऐप सरल कीवर्ड मोड में चलेगा।",
         "history_settings": "📜 इतिहास",
         "save_history": "इतिहास इस डिवाइस पर सेव करें (फ़ाइल)",
         "save_history_help": "डिफ़ॉल्ट रूप से बंद। इसे तभी चालू करें जब इस कंप्यूटर को सिर्फ़ आप इस्तेमाल करते हों।",
@@ -291,7 +283,7 @@ UI = {
         "kai_input": "काई से बात करें...",
         "kai_ph": "उदाहरण: कोई मुझे हमारे ग्रुप चैट से बाहर रखता है",
         "send": "भेजें 💬",
-        "kai_need_key": "बात करने के लिए मुझे Streamlit secrets में OpenAI API key चाहिए। 🔑 तब तक याद रखें: रुकें, जवाब न दें, और किसी भरोसेमंद बड़े को बताएँ। 💜",
+        "kai_need_key": "बात करने के लिए मुझे Streamlit secrets में GEMINI_API_KEY चाहिए। 🔑 तब तक याद रखें: रुकें, जवाब न दें, और किसी भरोसेमंद बड़े को बताएँ। 💜",
         "kai_fail": "अरे, मुझसे कुछ गड़बड़ हो गई और मैं जवाब नहीं दे सका। 😕 कृपया थोड़ी देर में फिर कोशिश करें।",
         "kai_problem": "काई को समस्या हुई। ({err})",
         "kai_typing": "काई लिख रहा है...",
@@ -327,8 +319,8 @@ UI = {
         "cat_contact": "ಸಂಪರ್ಕ ವಿವರಗಳು",
         "cat_school": "ಶಾಲೆ / ಸ್ಥಳ",
         "ai_settings": "🤖 AI ಸೆಟ್ಟಿಂಗ್‌ಗಳು",
-        "ai_on": "AI ಮೋಡ್ ಆನ್ ✨ (Streamlit secrets ನಿಂದ ಕೀ ಸಿಕ್ಕಿದೆ)",
-        "ai_no_key": "Streamlit secrets ನಲ್ಲಿ OPENAI_API_KEY ಇಲ್ಲ. ಆ್ಯಪ್ ಸರಳ ಕೀವರ್ಡ್ ಮೋಡ್‌ನಲ್ಲಿ ಕೆಲಸ ಮಾಡುತ್ತದೆ.",
+        "ai_on": "AI ಮೋಡ್ ಆನ್ ✨ (Streamlit secrets ನಿಂದ Gemini ಕೀ ಸಿಕ್ಕಿದೆ)",
+        "ai_no_key": "Streamlit secrets ನಲ್ಲಿ GEMINI_API_KEY ಇಲ್ಲ. ಆ್ಯಪ್ ಸರಳ ಕೀವರ್ಡ್ ಮೋಡ್‌ನಲ್ಲಿ ಕೆಲಸ ಮಾಡುತ್ತದೆ.",
         "history_settings": "📜 ಇತಿಹಾಸ",
         "save_history": "ಇತಿಹಾಸವನ್ನು ಈ ಸಾಧನದಲ್ಲಿ ಉಳಿಸಿ (ಫೈಲ್)",
         "save_history_help": "ಡೀಫಾಲ್ಟ್ ಆಗಿ ಆಫ್. ಈ ಕಂಪ್ಯೂಟರ್ ಅನ್ನು ನೀವೊಬ್ಬರೇ ಬಳಸಿದರೆ ಮಾತ್ರ ಆನ್ ಮಾಡಿ.",
@@ -408,7 +400,7 @@ UI = {
         "kai_input": "ಕೈ ಜೊತೆ ಮಾತಾಡಿ...",
         "kai_ph": "ಉದಾಹರಣೆ: ಯಾರೋ ನನ್ನನ್ನು ನಮ್ಮ ಗ್ರೂಪ್ ಚಾಟ್‌ನಿಂದ ಹೊರಗಿಡುತ್ತಿದ್ದಾರೆ",
         "send": "ಕಳುಹಿಸಿ 💬",
-        "kai_need_key": "ಚಾಟ್ ಮಾಡಲು ನನಗೆ Streamlit secrets ನಲ್ಲಿ OpenAI ಕೀ ಬೇಕು. 🔑 ಅಲ್ಲಿಯವರೆಗೆ ನೆನಪಿಡಿ: ನಿಲ್ಲಿ, ಉತ್ತರಿಸಬೇಡಿ, ಮತ್ತು ನಂಬಿಕಸ್ಥ ದೊಡ್ಡವರಿಗೆ ಹೇಳಿ. 💜",
+        "kai_need_key": "ಚಾಟ್ ಮಾಡಲು ನನಗೆ Streamlit secrets ನಲ್ಲಿ GEMINI_API_KEY ಬೇಕು. 🔑 ಅಲ್ಲಿಯವರೆಗೆ ನೆನಪಿಡಿ: ನಿಲ್ಲಿ, ಉತ್ತರಿಸಬೇಡಿ, ಮತ್ತು ನಂಬಿಕಸ್ಥ ದೊಡ್ಡವರಿಗೆ ಹೇಳಿ. 💜",
         "kai_fail": "ಅಯ್ಯೋ, ನನಗೆ ಸಮಸ್ಯೆಯಾಯಿತು, ಉತ್ತರಿಸಲು ಆಗಲಿಲ್ಲ. 😕 ದಯವಿಟ್ಟು ಸ್ವಲ್ಪ ಸಮಯದ ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
         "kai_problem": "ಕೈ ಗೆ ಸಮಸ್ಯೆಯಾಯಿತು. ({err})",
         "kai_typing": "ಕೈ ಬರೆಯುತ್ತಿದೆ...",
@@ -444,8 +436,8 @@ UI = {
         "cat_contact": "Datos de contacto",
         "cat_school": "Escuela / lugar",
         "ai_settings": "🤖 Ajustes de IA",
-        "ai_on": "Modo IA activado ✨ (clave cargada desde Streamlit secrets)",
-        "ai_no_key": "No se encontró OPENAI_API_KEY en Streamlit secrets. La app usa el modo simple de palabras clave.",
+        "ai_on": "Modo IA activado ✨ (clave de Gemini cargada desde Streamlit secrets)",
+        "ai_no_key": "No se encontró GEMINI_API_KEY en Streamlit secrets. La app usa el modo simple de palabras clave.",
         "history_settings": "📜 Historial",
         "save_history": "Guardar historial en este dispositivo (archivo)",
         "save_history_help": "Desactivado por defecto. Actívalo solo si eres la única persona que usa este ordenador.",
@@ -525,7 +517,7 @@ UI = {
         "kai_input": "Habla con Kai...",
         "kai_ph": "Ejemplo: Alguien me deja fuera del chat del grupo",
         "send": "Enviar 💬",
-        "kai_need_key": "Necesito OPENAI_API_KEY en Streamlit secrets para chatear. 🔑 Mientras tanto, recuerda: haz una pausa, no respondas y cuéntaselo a un adulto de confianza. 💜",
+        "kai_need_key": "Necesito GEMINI_API_KEY en Streamlit secrets para chatear. 🔑 Mientras tanto, recuerda: haz una pausa, no respondas y cuéntaselo a un adulto de confianza. 💜",
         "kai_fail": "Oh no, tuve un problema y no pude responder. 😕 Inténtalo de nuevo en un momento.",
         "kai_problem": "Kai tuvo un problema. ({err})",
         "kai_typing": "Kai está escribiendo...",
@@ -561,8 +553,8 @@ UI = {
         "cat_contact": "Coordonnées",
         "cat_school": "École / lieu",
         "ai_settings": "🤖 Réglages IA",
-        "ai_on": "Mode IA activé ✨ (clé chargée depuis Streamlit secrets)",
-        "ai_no_key": "Aucune clé OPENAI_API_KEY trouvée dans Streamlit secrets. L'application utilise le mode simple par mots-clés.",
+        "ai_on": "Mode IA activé ✨ (clé Gemini chargée depuis Streamlit secrets)",
+        "ai_no_key": "Aucune clé GEMINI_API_KEY trouvée dans Streamlit secrets. L'application utilise le mode simple par mots-clés.",
         "history_settings": "📜 Historique",
         "save_history": "Enregistrer l'historique sur cet appareil (fichier)",
         "save_history_help": "Désactivé par défaut. Activez-le seulement si vous êtes la seule personne à utiliser cet ordinateur.",
@@ -642,7 +634,7 @@ UI = {
         "kai_input": "Parle à Kai...",
         "kai_ph": "Exemple : Quelqu'un me laisse toujours de côté dans notre groupe de discussion",
         "send": "Envoyer 💬",
-        "kai_need_key": "J'ai besoin de OPENAI_API_KEY dans Streamlit secrets pour discuter. 🔑 En attendant, souviens-toi : fais une pause, ne réponds pas et parle à un adulte de confiance. 💜",
+        "kai_need_key": "J'ai besoin de GEMINI_API_KEY dans Streamlit secrets pour discuter. 🔑 En attendant, souviens-toi : fais une pause, ne réponds pas et parle à un adulte de confiance. 💜",
         "kai_fail": "Oh non, j'ai eu un problème et je n'ai pas pu répondre. 😕 Réessaie dans un instant.",
         "kai_problem": "Kai a eu un problème. ({err})",
         "kai_typing": "Kai écrit...",
@@ -687,7 +679,7 @@ def t(key, **kwargs):
 
 
 def lang_note():
-    """Tells the AI which language to write in."""
+    """Tells Gemini which language to write in."""
     return (
         f"Write every text value / reply in {ai_language}. "
         "Keep JSON keys exactly as given (in English)."
@@ -700,26 +692,21 @@ def lang_note():
 st.sidebar.markdown("---")
 st.sidebar.header(t("filters"))
 
-
 theme = st.sidebar.selectbox(
     t("gradient_theme"),
     ["Aurora", "Sunset", "Ocean", "Midnight",
      "Cyberpunk", "Emerald", "Galaxy", "Fire", "Candy Night"]
 )
 
-
 visual_filter = st.sidebar.selectbox(
     t("visual_filter"),
     ["None", "Soft glow", "Dreamy (hue shift)", "Calm (muted)", "Vivid"]
 )
 
-
 blur_cards = st.sidebar.checkbox(t("frosted"), value=True)
-
 
 st.sidebar.markdown("---")
 st.sidebar.subheader(t("dna_filter"))
-
 
 # internal keys -> keywords to look for
 ALL_CATEGORIES = {
@@ -727,7 +714,6 @@ ALL_CATEGORIES = {
     "contact": ["phone number", "address", "email"],
     "school": ["school", "location", "college"],
 }
-
 
 selected_categories = st.sidebar.multiselect(
     t("look_for"),
@@ -738,21 +724,18 @@ selected_categories = st.sidebar.multiselect(
 
 
 # ------------------------------------------------------------
-# OPENAI SETUP
+# GEMINI SETUP
 # ------------------------------------------------------------
 st.sidebar.markdown("---")
 st.sidebar.subheader(t("ai_settings"))
 
-
 api_key = API_KEY
 key_is_set = bool(api_key)
-
 
 if key_is_set:
     st.sidebar.success(t("ai_on"))
 else:
     st.sidebar.warning(t("ai_no_key"))
-
 
 # History settings
 st.sidebar.markdown("---")
@@ -870,52 +853,60 @@ def log_history(feature, user_input, output):
 
 
 # ------------------------------------------------------------
-# 🤖 OPENAI AI HELPERS
+# 🤖 GEMINI AI HELPERS
 # ------------------------------------------------------------
+@st.cache_resource
+def _cached_gemini_client(key: str):
+    return genai.Client(api_key=key)
+
+
 def get_client():
-    """Create the OpenAI client when an API key is configured."""
+    """Return a cached Gemini client when an API key is configured."""
     if not key_is_set:
         return None
-    return OpenAI(api_key=api_key)
+    return _cached_gemini_client(api_key)
 
 
-def _image_data_url(image):
-    """Convert a PIL image to a data URL for OpenAI vision."""
+def _image_to_part(image):
+    """Convert a PIL image into a Gemini inline bytes Part."""
     if image is None:
         return None
     buffer = io.BytesIO()
     image.convert("RGB").save(buffer, format="JPEG", quality=88)
-    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
-    return "data:image/jpeg;base64," + encoded
+    return types.Part.from_bytes(data=buffer.getvalue(), mime_type="image/jpeg")
 
 
 def ask_ai(prompt, as_json=False, image=None):
-    """Send a prompt and optional picture to OpenAI. Returns text or None."""
+    """Send a prompt and optional picture to Gemini. Returns text or None."""
     client = get_client()
     if client is None:
         return None
     try:
-        user_content = [{"type": "text", "text": prompt}]
-        image_url = _image_data_url(image)
-        if image_url:
-            user_content.append({"type": "image_url", "image_url": {"url": image_url, "detail": "auto"}})
-        messages = [
-            {"role": "system", "content": SYSTEM_PROMPT + " " + lang_note()},
-            {"role": "user", "content": user_content},
-        ]
-        kwargs = {"model": MODEL_NAME, "messages": messages, "temperature": 0.7}
-        if as_json:
-            kwargs["response_format"] = {"type": "json_object"}
+        contents = []
+        image_part = _image_to_part(image)
+        if image_part is not None:
+            contents.append(image_part)
+        contents.append(prompt)
+
+        config = types.GenerateContentConfig(
+            system_instruction=SYSTEM_PROMPT + " " + lang_note(),
+            temperature=0.7,
+            response_mime_type="application/json" if as_json else "text/plain",
+        )
         with st.spinner(t("thinking")):
-            response = client.chat.completions.create(**kwargs)
-        return (response.choices[0].message.content or "").strip()
+            response = client.models.generate_content(
+                model=MODEL_NAME,
+                contents=contents,
+                config=config,
+            )
+        return (response.text or "").strip()
     except Exception as error:
         st.warning(t("ai_unavailable", err=type(error).__name__))
         return None
 
 
 def ask_ai_json(prompt, image=None):
-    """Ask OpenAI for JSON and parse the returned object."""
+    """Ask Gemini for JSON and parse the returned object."""
     response_text = ask_ai(prompt, as_json=True, image=image)
     if response_text is None:
         return None
@@ -928,48 +919,65 @@ def ask_ai_json(prompt, image=None):
 
 
 def ask_kai(history):
-    """Send Kai's conversation to OpenAI and return the latest reply."""
+    """Send Kai's multi-turn conversation to Gemini and return the latest reply."""
     client = get_client()
     if client is None:
         return None
     try:
-        messages = [{"role": "system", "content": KAI_PROMPT + " " + f"Always reply in {ai_language}."}]
+        gemini_contents = []
         for item in history:
-            role = "assistant" if item.get("role") == "assistant" else "user"
-            messages.append({"role": role, "content": item.get("content", "")})
-        with st.spinner(t("kai_typing")):
-            response = client.chat.completions.create(
-                model=MODEL_NAME,
-                messages=messages,
-                temperature=0.8,
+            role = "model" if item.get("role") == "assistant" else "user"
+            gemini_contents.append(
+                types.Content(
+                    role=role,
+                    parts=[types.Part.from_text(text=item.get("content", ""))],
+                )
             )
-        return (response.choices[0].message.content or "").strip()
+        config = types.GenerateContentConfig(
+            system_instruction=KAI_PROMPT + f" Always reply in {ai_language}.",
+            temperature=0.8,
+        )
+        with st.spinner(t("kai_typing")):
+            response = client.models.generate_content(
+                model=MODEL_NAME,
+                contents=gemini_contents,
+                config=config,
+            )
+        return (response.text or "").strip()
     except Exception as error:
         st.warning(t("kai_problem", err=type(error).__name__))
         return None
 
 
 def speak_kai(text_to_speak):
-    """Generate natural speech for Kai using OpenAI text-to-speech."""
+    """Generate speech for Kai using Gemini text-to-speech."""
     client = get_client()
     if client is None or not text_to_speak.strip():
         return None
     try:
         with st.spinner("Kai is preparing a voice reply..."):
-            tts_kwargs = {
-                "model": TTS_MODEL,
-                "voice": TTS_VOICE,
-                "input": text_to_speak[:4000],
-                "response_format": "mp3",
-            }
-            try:
-                audio_response = client.audio.speech.create(
-                    **tts_kwargs,
-                    instructions="Speak warmly, clearly, and naturally, like a kind and reassuring friend. Use a gentle pace.",
-                )
-            except TypeError:
-                audio_response = client.audio.speech.create(**tts_kwargs)
-        return audio_response.read()
+            response = client.models.generate_content(
+                model=TTS_MODEL,
+                contents=text_to_speak[:4000],
+                config=types.GenerateContentConfig(
+                    response_modalities=["AUDIO"],
+                    speech_config=types.SpeechConfig(
+                        voice_config=types.VoiceConfig(
+                            prebuilt_voice_config=types.PrebuiltVoiceConfig(
+                                voice_name=TTS_VOICE,
+                            )
+                        )
+                    ),
+                ),
+            )
+        candidates = getattr(response, "candidates", None) or []
+        if candidates and candidates[0].content and candidates[0].content.parts:
+            for part in candidates[0].content.parts:
+                inline = getattr(part, "inline_data", None)
+                if inline and getattr(inline, "data", None):
+                    mime = getattr(inline, "mime_type", "") or "audio/wav"
+                    return inline.data, mime
+        return None
     except Exception as error:
         st.warning(f"Kai could not create the voice reply ({type(error).__name__}). Please try again.")
         return None
@@ -1004,25 +1012,30 @@ AUDIO_MIME = {
     "ogg": "audio/ogg",
     "flac": "audio/flac",
     "aac": "audio/aac",
-    "m4a": "audio/aac",
-    "webm": "audio/ogg",
+    "m4a": "audio/mp4",
+    "webm": "audio/webm",
 }
 
 
-def load_image(uploaded):
-    """Open an uploaded picture, shrink it, and return a PIL image."""
-    if uploaded is None:
-        return None
+@st.cache_data(show_spinner=False)
+def _load_image_from_bytes(raw_bytes: bytes):
     try:
-        img = PIL.Image.open(uploaded)
+        img = Image.open(io.BytesIO(raw_bytes))
         img.thumbnail((1280, 1280))
         return img.convert("RGB")
     except Exception:
         return None
 
 
+def load_image(uploaded):
+    """Open an uploaded picture, shrink it, and return a cached PIL image."""
+    if uploaded is None:
+        return None
+    return _load_image_from_bytes(uploaded.getvalue())
+
+
 def transcribe(audio_bytes, mime):
-    """Transcribe a voice note with OpenAI. Cached per recording."""
+    """Transcribe a voice note with Gemini. Cached per recording."""
     client = get_client()
     if client is None:
         return ""
@@ -1031,13 +1044,15 @@ def transcribe(audio_bytes, mime):
     if digest in cache:
         return cache[digest]
     try:
-        extension = "wav" if "wav" in mime else "mp3"
         with st.spinner(t("transcribing")):
-            result = client.audio.transcriptions.create(
-                model="gpt-4o-mini-transcribe",
-                file=(f"voice_note.{extension}", audio_bytes, mime),
+            response = client.models.generate_content(
+                model=MODEL_NAME,
+                contents=[
+                    types.Part.from_bytes(data=audio_bytes, mime_type=mime),
+                    "Transcribe this voice note accurately. Return only the spoken words with no extra commentary.",
+                ],
             )
-        transcript = (result.text or "").strip()
+        transcript = (response.text or "").strip()
     except Exception:
         st.warning(t("audio_fail"))
         transcript = ""
@@ -1060,7 +1075,6 @@ THEMES = {
     "Candy Night": ("#2d1b4e", "#c026d3", "#38bdf8"),
 }
 
-
 FILTERS = {
     "None": "none",
     "Soft glow": "drop-shadow(0 0 12px rgba(255,255,255,0.45)) brightness(1.05)",
@@ -1069,10 +1083,8 @@ FILTERS = {
     "Vivid": "saturate(1.6) contrast(1.05)",
 }
 
-
 c1, c2, c3 = THEMES[theme]
 card_blur = "blur(10px)" if blur_cards else "none"
-
 
 css = """
 <style>
@@ -1256,7 +1268,6 @@ hr {
 </style>
 """
 
-
 css = (
     css.replace("__C1__", c1)
        .replace("__C2__", c2)
@@ -1286,7 +1297,6 @@ st.markdown(
 # USER INPUT  (text + picture + voice)
 # ------------------------------------------------------------
 st.header(t("h_situation"))
-
 
 situation = st.text_area(
     t("describe"),
@@ -1355,7 +1365,6 @@ def describe_input(text, image):
 # FEATURE 1: EMOTION RADAR
 st.header(t("h1"))
 
-
 if st.button(t("btn_understand")):
     full_situation = build_situation()
     if full_situation == "" and situation_image is None:
@@ -1397,7 +1406,6 @@ if st.button(t("btn_understand")):
         else:
             # Original keyword logic (fallback)
             message = full_situation.lower()
-
             if any(word in message for word in
                    ["pressure", "force", "must", "threat",
                     "exclude", "password"]):
@@ -1413,7 +1421,6 @@ if st.button(t("btn_understand")):
 
 # FEATURE 2: LIFECAST AI
 st.header(t("h2"))
-
 
 if st.button(t("btn_futures")):
     full_situation = build_situation()
@@ -1460,7 +1467,6 @@ if st.button(t("btn_futures")):
 # FEATURE 3: DIGITAL DNA (uses the sidebar scan filter + AI review)
 st.header(t("h3"))
 
-
 post = st.text_area(
     t("sample_post"),
     placeholder=t("post_ph"),
@@ -1476,7 +1482,6 @@ dna_image = load_image(dna_upload)
 if dna_image is not None:
     st.image(dna_image, caption=t("img_caption"), width=320)
 
-
 if st.button(t("btn_dna")):
     if post.strip() == "" and dna_image is None:
         st.warning(t("need_post"))
@@ -1489,11 +1494,12 @@ if st.button(t("btn_dna")):
                 if word in post.lower():
                     found.append(word)
 
-
         ai_result = ask_ai_json(
-            "Review this sample social media post for privacy risks "
-            "(personal info, location clues, school details, contact info, "
-            "habits that could help a stranger find or manipulate the poster):\n"
+            "Review this sample social media post and/or attached screenshot "
+            "for privacy risks (personal info, location clues, school details, "
+            "contact info, habits that could help a stranger find or "
+            "manipulate the poster). Note that typed text may be empty if "
+            "only a screenshot was uploaded:\n"
             f"\"{post}\"\n\n"
             f"{lang_note()}\n"
             "Reply ONLY with JSON using these keys:\n"
@@ -1511,7 +1517,6 @@ if st.button(t("btn_dna")):
             msg = t("found_info") + ", ".join(found)
             st.warning(msg)
             output_parts.append(msg)
-
 
         if ai_result:
             concerns = to_text(ai_result.get("concerns"))
@@ -1545,7 +1550,6 @@ if st.button(t("btn_dna")):
 # FEATURE 4: HUMAN BRIDGE
 st.header(t("h4"))
 
-
 if st.button(t("btn_reply")):
     full_situation = build_situation()
     if full_situation == "" and situation_image is None:
@@ -1569,13 +1573,11 @@ if st.button(t("btn_reply")):
 # FEATURE 5: CONSENT LAB
 st.header(t("h5"))
 
-
 question = st.selectbox(
     t("consent_q"),
     ["choose", "share", "refuse", "adult"],
     format_func=lambda k: t("ans_" + k),
 )
-
 
 if st.button(t("btn_check")):
     if question == "choose":
@@ -1609,16 +1611,13 @@ if st.button(t("btn_check")):
 # FEATURE 6: CHAT WITH KAI
 st.header(t("h6"))
 
-
 st.info(t("kai_intro"))
-
 
 # Kai remembers the chat while the page is open
 if "kai_chat" not in st.session_state:
     st.session_state.kai_chat = []
 if "kai_alert" not in st.session_state:
     st.session_state.kai_alert = False
-
 
 # Quick-start buttons
 starter_choice = None
@@ -1628,7 +1627,6 @@ for i in range(4):
     if starter_cols[i % 2].button(starter_text, key=f"kai_starter_{i}"):
         starter_choice = starter_text
 
-
 # Message box (clears after sending)
 with st.form("kai_form", clear_on_submit=True):
     typed = st.text_input(
@@ -1637,9 +1635,7 @@ with st.form("kai_form", clear_on_submit=True):
     )
     sent = st.form_submit_button(t("send"))
 
-
 user_message = starter_choice or (typed.strip() if sent else "")
-
 
 if user_message:
     if is_crisis(user_message):
@@ -1661,17 +1657,14 @@ if user_message:
     )
     log_history("f_kai", user_message, kai_answer.strip())
 
-
 if st.session_state.kai_alert:
     st.error(t("kai_alert"))
-
 
 # Show the whole chat (Kai says hello first)
 with st.chat_message("assistant", avatar="🤖"):
     st.write(t("kai_greeting"))
 
-# Kai uses OpenAI text-to-speech so his replies sound natural rather than relying
-# on the visitor's browser voice. Audio is generated only when Speak is clicked.
+# Kai uses Gemini text-to-speech when Speak is clicked.
 if "kai_audio" not in st.session_state:
     st.session_state.kai_audio = {}
 
@@ -1684,12 +1677,12 @@ for message_index, chat_message in enumerate(st.session_state.kai_chat):
         st.write(chat_message["content"])
         if not is_user:
             if st.button("🔊 Kai, speak", key=f"kai_speak_{message_index}"):
-                audio_bytes = speak_kai(chat_message["content"])
-                if audio_bytes:
-                    st.session_state.kai_audio[message_index] = audio_bytes
+                audio_result = speak_kai(chat_message["content"])
+                if audio_result:
+                    st.session_state.kai_audio[message_index] = audio_result
             if message_index in st.session_state.kai_audio:
-                st.audio(st.session_state.kai_audio[message_index], format="audio/mp3")
-
+                audio_bytes, audio_mime = st.session_state.kai_audio[message_index]
+                st.audio(audio_bytes, format=audio_mime)
 
 if st.button(t("new_chat")):
     st.session_state.kai_chat = []
