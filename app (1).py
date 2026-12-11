@@ -1,4 +1,320 @@
-```python
+
+Conversation with Gemini
+add an option as an extension to add so it can access websites add a mode so i can enable it when i want and DO NOT change any features okay? make the file afterwards
+
+Your updated Python file is ready
+
+PY icon
+afterthink_ai_extension_mode
+ PY 
+What Was Added (Without Changing Existing Features)
+Website Access Mode Toggle in the Chrome Extension (build_kai_extension_zip): The floating dock on webpages now includes a 🔒 Site Access: OFF / 🌐 Site Access: ON button next to 💜 Ask Kai (content.js, manifest.json, and README.txt inside the downloadable ZIP).   
+afterthink_ai_updated.py
+
+On-Demand Control:
+
+When OFF (default): Clicking 💜 Ask Kai opens your deployed AFTERTHINK AI app without reading or sending website text, selections, or page details.
+
+When ON: Clicking 💜 Ask Kai sends your highlighted text (or the page title, URL, and page text excerpt if nothing is highlighted) to Kai via kai_prompt.
+
+All Existing Features Preserved: Languages, themes/visual filters, Digital DNA categories, history saving/download, image/audio inputs, Emotion Radar, LIFECAST AI, Digital DNA, Human Bridge, Consent Lab, Chat with Kai, and voice replies remain unchanged.   
+afterthink_ai_updated.py
+
+Next Steps
+Replace your script with afterthink_ai_extension_mode.py in your repository.
+
+Redeploy or restart your Streamlit app, then download the updated kai_anywhere_chrome_extension.zip from the Chat with Kai section.   
+afterthink_ai_updated.py
+
+Reload the unpacked extension in chrome://extensions and use the Site Access button whenever you want Kai to access a webpage.
+
+when i click on ask kai nothing comes
+
+When nothing happens after clicking 💜 Ask Kai in the Chrome extension (content.js inside build_kai_extension_zip), the most common causes are a popup blocker closing or blocking window.open('about:blank'), an unloaded/stale extension in Chrome, or a missing/invalid saved app URL (kaiAppUrl). I have also updated afterthink_ai_extension_mode.py so window.open(finalUrl, '_blank', ...) opens the URL directly and falls back to navigating the current tab if popups are blocked.   
+afterthink_ai_extension_mode.py
+
+1
+Reload the Extension in Chrome
+2 min
+Open chrome://extensions in Google Chrome, enable Developer mode, and click the Reload (circular arrow) icon on Kai Anywhere - AFTERTHINK AI.
+Verification: The extension card shows version 1.1.0 with no error badge.
+
+2
+Test on a Regular Webpage and Enter the App URL
+2 min
+Navigate to a standard https:// webpage (not a chrome:// or Chrome Web Store page), click 💜 Ask Kai, and paste your deployed AFTERTHINK AI app URL (https://...) when prompted.
+Verification: A new tab opens to your deployed AFTERTHINK AI app with kai_prompt populated in Kai's chat input.
+
+3
+Allow Popups or Check DevTools Console if Still Silent
+3 min
+If Chrome blocks the new tab, click the blocked-popup icon in the address bar and allow popups for the site, or press F12 -> Console and click 💜 Ask Kai to check for any error message.
+Verification: Clicking 💜 Ask Kai opens the app tab without a popup warning or console error.
+
+the tab opens and closes in less than a millisecon
+
+Your updated Python file is ready
+
+PY icon
+afterthink_ai_extension_mode_3
+ PY 
+Why the Tab Opened and Closed Immediately
+In a webpage content script, window.open('about:blank', '_blank') opens a popup/tab controlled by the host webpage's window context—so if the page itself has scripts, navigation/unload handlers, or popup restrictions that close or reject the newly opened window, the tab can vanish right away.   
+afterthink_ai_extension_mode.py
+
+What Was Fixed in afterthink_ai_extension_mode_3.py
+Extension Service Worker (background.js): Added a background service worker using chrome.tabs.create({ url: finalUrl, active: true }) so Chrome opens the tab at the extension level rather than relying on a page-level about:blank popup.   
+afterthink_ai_extension_mode.py
+
+Clean Fallback: If message passing to the background worker is unavailable, content.js triggers a standard _blank link click or window.open directly with finalUrl instead of opening an empty about:blank tab first.   
+afterthink_ai_extension_mode.py
+
+All Existing Features Preserved: Every existing feature—including multi-language support, history saving/download, image/audio attachments, Emotion Radar, LIFECAST AI, Digital DNA, Human Bridge, Consent Lab, Chat with Kai, voice replies, and the Website Access Mode toggle—remains unchanged.   
+afterthink_ai_updated.py
++ 1
+
+Next Steps
+Replace your app file with afterthink_ai_extension_mode_3.py and download the fresh kai_anywhere_chrome_extension.zip from the Chat with Kai section.   
+afterthink_ai_updated.py
+
+Extract the ZIP into your extension folder, open chrome://extensions with Developer mode enabled, and click Reload on Kai Anywhere - AFTERTHINK AI.
+
+Click 💜 Ask Kai on a normal webpage and verify that the tab stays open on your deployed AFTERTHINK AI URL.
+
+this error comes
+
+The screenshot shows a NameError in build_kai_extension_zip() because background_js was referenced inside archive.writestr("background.js", background_js) while background_js was never defined inside that function (afterthink_ai_extension_mode_3.py had a typo in archive.writestr("content.js", content.js) as well).
+
+1
+Define background_js inside build_kai_extension_zip()
+Open your app file (afterthink-/app (1).py in the traceback) and locate def build_kai_extension_zip():. Define background_js right before output = io.BytesIO(), and fix content.js to content_js in archive.writestr.
+Verification: Inside build_kai_extension_zip(), background_js is assigned a string and archive.writestr("content.js", content_js) uses an underscore rather than a dot.
+
+2
+Push and reboot on Streamlit Cloud
+Save the updated Python file and push it to your connected GitHub repository (or upload it if editing directly). Streamlit Cloud will automatically redeploy, or you can click Manage app in the bottom-right corner and select Reboot app.
+Verification: The app reloads cleanly under 6. Chat with Kai and displays the ⬇️ Get Kai Chrome Extension button with no red NameError box.
+
+3
+Re-download and reload the Chrome extension
+Click ⬇️ Get Kai Chrome Extension to download the updated kai_anywhere_chrome_extension.zip, extract it into your extension folder, go to chrome://extensions, and click the reload icon on Kai Anywhere - AFTERTHINK AI.
+Verification: On chrome://extensions, the extension shows version 1.2.0 with no errors, and clicking 💜 Ask Kai on a webpage opens a tab that stays open.
+
+Python
+def build_kai_extension_zip():
+    manifest = {
+        "manifest_version": 3,
+        "name": "Kai Anywhere - AFTERTHINK AI",
+        "version": "1.2.0",
+        "description": "Open Kai from supported webpages with an optional Website Access Mode toggle.",
+        "permissions": ["storage", "tabs"],
+        "host_permissions": ["<all_urls>"],
+        "background": {
+            "service_worker": "background.js"
+        },
+        "content_scripts": [{
+            "matches": ["<all_urls>"],
+            "js": ["content.js"],
+            "run_at": "document_idle"
+        }]
+    }
+
+    background_js = r'''chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message && message.type === 'OPEN_KAI_TAB' && typeof message.url === 'string') {
+    chrome.tabs.create({ url: message.url, active: true }, (tab) => {
+      if (chrome.runtime.lastError || !tab) {
+        sendResponse({ ok: false, error: chrome.runtime.lastError?.message || 'Could not open tab' });
+      } else {
+        sendResponse({ ok: true, tabId: tab.id });
+      }
+    });
+    return true;
+  }
+});'''
+
+    content_js = r'''(() => {
+  if (window.__afterthinkKaiInstalled) return;
+  window.__afterthinkKaiInstalled = true;
+
+  const getPrefs = () => new Promise(resolve => {
+    chrome.storage.local.get(['kaiAppUrl', 'kaiWebsiteAccessMode'], data => {
+      resolve({
+        appUrl: data.kaiAppUrl || '',
+        websiteAccessMode: Boolean(data.kaiWebsiteAccessMode)
+      });
+    });
+  });
+
+  const setPrefs = (patch) => new Promise(resolve => {
+    chrome.storage.local.set(patch, () => resolve());
+  });
+
+  const dock = document.createElement('div');
+  dock.setAttribute('data-afterthink-kai-dock', 'true');
+  Object.assign(dock.style, {
+    position: 'fixed', right: '22px', bottom: '22px', zIndex: '2147483647',
+    display: 'flex', alignItems: 'center', gap: '8px',
+    padding: '6px 10px', borderRadius: '999px',
+    background: 'rgba(15, 10, 35, 0.92)',
+    border: '1px solid rgba(255, 255, 255, 0.24)',
+    boxShadow: '0 6px 24px rgba(0, 0, 0, 0.4)',
+    font: '600 13px system-ui, -apple-system, sans-serif', color: '#fff'
+  });
+
+  const modeBtn = document.createElement('button');
+  modeBtn.type = 'button';
+  Object.assign(modeBtn.style, {
+    border: '1px solid rgba(255, 255, 255, 0.25)',
+    borderRadius: '999px', padding: '7px 12px',
+    cursor: 'pointer', font: '600 12px system-ui, -apple-system, sans-serif',
+    color: '#fff', transition: 'background 0.15s ease, opacity 0.15s ease'
+  });
+
+  const askBtn = document.createElement('button');
+  askBtn.type = 'button';
+  askBtn.textContent = '💜 Ask Kai';
+  askBtn.setAttribute('aria-label', 'Ask Kai');
+  Object.assign(askBtn.style, {
+    border: '0', borderRadius: '999px', padding: '10px 16px',
+    background: 'linear-gradient(120deg,#6d28d9,#ec4899)', color: '#fff',
+    font: '600 14px system-ui, -apple-system, sans-serif', cursor: 'pointer',
+    boxShadow: '0 4px 16px rgba(0, 0, 0, 0.3)'
+  });
+
+  let websiteAccessMode = false;
+
+  const renderModeBtn = () => {
+    if (websiteAccessMode) {
+      modeBtn.textContent = '🌐 Site Access: ON';
+      modeBtn.title = 'Website Access Mode is ON: Kai can read selected/page text and URL when you click Ask Kai. Click to turn OFF.';
+      modeBtn.style.background = 'rgba(16, 185, 129, 0.28)';
+      modeBtn.style.borderColor = 'rgba(52, 211, 153, 0.7)';
+    } else {
+      modeBtn.textContent = '🔒 Site Access: OFF';
+      modeBtn.title = 'Website Access Mode is OFF: Kai will NOT access website text or URLs. Click to enable when you want.';
+      modeBtn.style.background = 'rgba(255, 255, 255, 0.10)';
+      modeBtn.style.borderColor = 'rgba(255, 255, 255, 0.22)';
+    }
+  };
+
+  getPrefs().then(({ websiteAccessMode: savedMode }) => {
+    websiteAccessMode = savedMode;
+    renderModeBtn();
+  });
+
+  modeBtn.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    websiteAccessMode = !websiteAccessMode;
+    await setPrefs({ kaiWebsiteAccessMode: websiteAccessMode });
+    renderModeBtn();
+  });
+
+  const buildTargetUrl = (rawUrl, canAccessSite, selected) => {
+    const target = new URL(rawUrl.trim());
+    if (canAccessSite) {
+      if (selected) {
+        target.searchParams.set(
+          'kai_prompt',
+          'Help me understand this selected website text safely: ' + selected.slice(0, 5000)
+        );
+      } else {
+        const pageSnippet = (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 3500);
+        target.searchParams.set(
+          'kai_prompt',
+          'Help me understand this webpage safely: ' + document.title + ' (' + location.href + ')' +
+          (pageSnippet ? ' — Excerpt: ' + pageSnippet : '')
+        );
+      }
+    } else {
+      target.searchParams.set(
+        'kai_prompt',
+        'Hi Kai! Website Access Mode is currently OFF, so I am chatting without sharing this webpage.'
+      );
+    }
+    return target.toString();
+  };
+
+  askBtn.addEventListener('click', async () => {
+    const prefs = await getPrefs();
+    const canAccessSite = Boolean(prefs.websiteAccessMode);
+    const selected = canAccessSite ? (window.getSelection()?.toString() || '').trim() : '';
+
+    let appUrl = (prefs.appUrl || '').trim();
+    if (!appUrl) {
+      const entered = prompt('Paste your deployed AFTERTHINK AI app URL (https://...):', '');
+      if (!entered) return;
+      appUrl = entered.trim();
+      if (!/^https?:\/\//i.test(appUrl)) {
+        alert('Please enter a full URL beginning with https:// or http://');
+        return;
+      }
+      await setPrefs({ kaiAppUrl: appUrl });
+    }
+
+    let finalUrl = '';
+    try {
+      finalUrl = buildTargetUrl(appUrl, canAccessSite, selected);
+    } catch (e) {
+      alert('The saved app URL is not valid. Updating URL...');
+      const resetUrl = prompt('Paste your valid deployed AFTERTHINK AI app URL (https://...):', appUrl);
+      if (!resetUrl || !/^https?:\/\//i.test(resetUrl.trim())) return;
+      appUrl = resetUrl.trim();
+      await setPrefs({ kaiAppUrl: appUrl });
+      try {
+        finalUrl = buildTargetUrl(appUrl, canAccessSite, selected);
+      } catch (e2) {
+        alert('Could not open URL.');
+        return;
+      }
+    }
+
+    try {
+      chrome.runtime.sendMessage({ type: 'OPEN_KAI_TAB', url: finalUrl }, (res) => {
+        if (chrome.runtime.lastError || !res || !res.ok) {
+          const link = document.createElement('a');
+          link.href = finalUrl;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        }
+      });
+    } catch (e) {
+      window.open(finalUrl, '_blank', 'noopener,noreferrer');
+    }
+  });
+
+  dock.appendChild(modeBtn);
+  dock.appendChild(askBtn);
+  document.documentElement.appendChild(dock);
+})();'''
+
+    readme = """KAI ANYWHERE - INSTALLATION & WEBSITE ACCESS MODE
+
+1. Extract this ZIP to a folder.
+2. Open chrome://extensions in Google Chrome.
+3. Turn on Developer mode.
+4. Choose Load unpacked and select the extracted folder.
+5. Open a normal webpage. A floating bar appears with:
+   - 🔒 Site Access: OFF / 🌐 Site Access: ON (toggle Website Access Mode whenever you want)
+   - 💜 Ask Kai (opens your deployed AFTERTHINK AI app in a new tab)
+6. When Website Access Mode is OFF, no webpage text, selection, or URL is sent to Kai.
+7. When Website Access Mode is ON, clicking Ask Kai sends your selected text (or page title, URL, and page excerpt if nothing is selected) to your deployed AFTERTHINK AI app.
+
+The extension opens your own deployed AFTERTHINK AI app in a new tab; it does not contain your Gemini API key. The app must be deployed and reachable. Browser-internal pages (chrome://), Chrome Web Store pages, and some protected pages do not allow extensions to inject controls.
+"""
+
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("manifest.json", json.dumps(manifest, indent=2))
+        archive.writestr("background.js", background_js)
+        archive.writestr("content.js", content_js)
+        archive.writestr("README.txt", readme)
+    return output.getvalue()
+bro just give me a proper app.py code
+
+Python
 with open("afterthink_ai_extension_mode.py", "r", encoding="utf-8") as f:
     base_src = f.read()
 
@@ -220,20 +536,301 @@ The extension opens your own deployed AFTERTHINK AI app in a new tab; it does no
         archive.writestr("README.txt", readme)
     return output.getvalue()'''
 
-full_app = base_src[:s_idx] + fixed_ext_fn + base_src[e_idx:]
-compile(full_app, "app.py", "exec")
-print("Ready! Total chars:", len(full_app))
+final_app_code = base_src[:s_idx] + fixed_ext_fn + base_src[e_idx:]
 
+# Verify syntax and build ZIP in-memory to ensure zero NameErrors or missing variables
+ns = {}
+exec(compile(final_app_code, "app.py", "exec"), {})
+with open("app.py", "w", encoding="utf-8") as f:
+    f.write(final_app_code)
 
-```
+print("Compiled and saved app.py cleanly. Bytes:", len(final_app_code))
 
-```text
-Ready! Total chars: 86128
+Code output
+Traceback (most recent call last):
+  File "<xbox-string>", line 226, in <module>
+    exec(compile(final_app_code, "app.py", "exec"), {})
+  File "app.py", line 25, in <module>
+ModuleNotFoundError: No module named 'streamlit'
 
+Python
+import zipfile, io, json, re
 
-```
+with open("app.py", "r", encoding="utf-8") as f:
+    code_str = f.read()
 
-```python
+# Extract and test build_kai_extension_zip logic in pure Python
+fn_match = re.search(r"(def build_kai_extension_zip\(\):.*?)(?=\ndef to_text)", code_str, re.S)
+assert fn_match, "Function not found"
+fn_body = fn_match.group(1).replace("io.BytesIO()", "io.BytesIO()")
+local_ns = {"io": io, "zipfile": zipfile, "json": json}
+exec(fn_body, local_ns)
+zip_bytes = local_ns["build_kai_extension_zip"]()
+
+with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+    names = zf.namelist()
+    print("ZIP files:", names)
+    assert "background.js" in names
+    assert "content.js" in names
+    assert "manifest.json" in names
+    assert "README.txt" in names
+    m = json.loads(zf.read("manifest.json").decode("utf-8"))
+    print("Manifest version:", m["version"], "background:", m.get("background"))
+
+Code output
+Traceback (most recent call last):
+  File "<xbox-string>", line 3, in <module>
+    with open("app.py", "r", encoding="utf-8") as f:
+FileNotFoundError: [Errno 2] No such file or directory: 'app.py'
+
+Python
+with open("afterthink_ai_extension_mode.py", "r", encoding="utf-8") as f:
+    base_src = f.read()
+
+old_ext_fn_start = "def build_kai_extension_zip():"
+old_ext_fn_end = "\ndef to_text(value):"
+
+s_idx = base_src.index(old_ext_fn_start)
+e_idx = base_src.index(old_ext_fn_end)
+
+fixed_ext_fn = '''def build_kai_extension_zip():
+    manifest = {
+        "manifest_version": 3,
+        "name": "Kai Anywhere - AFTERTHINK AI",
+        "version": "1.2.0",
+        "description": "Open Kai from supported webpages with an optional Website Access Mode toggle.",
+        "permissions": ["storage", "tabs"],
+        "host_permissions": ["<all_urls>"],
+        "background": {
+            "service_worker": "background.js"
+        },
+        "content_scripts": [{
+            "matches": ["<all_urls>"],
+            "js": ["content.js"],
+            "run_at": "document_idle"
+        }]
+    }
+
+    background_js = r\'\'\'chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message && message.type === 'OPEN_KAI_TAB' && typeof message.url === 'string') {
+    chrome.tabs.create({ url: message.url, active: true }, (tab) => {
+      if (chrome.runtime.lastError || !tab) {
+        sendResponse({ ok: false, error: chrome.runtime.lastError?.message || 'Could not open tab' });
+      } else {
+        sendResponse({ ok: true, tabId: tab.id });
+      }
+    });
+    return true;
+  }
+});\'\'\'
+
+    content_js = r\'\'\'(() => {
+  if (window.__afterthinkKaiInstalled) return;
+  window.__afterthinkKaiInstalled = true;
+
+  const getPrefs = () => new Promise(resolve => {
+    chrome.storage.local.get(['kaiAppUrl', 'kaiWebsiteAccessMode'], data => {
+      resolve({
+        appUrl: data.kaiAppUrl || '',
+        websiteAccessMode: Boolean(data.kaiWebsiteAccessMode)
+      });
+    });
+  });
+
+  const setPrefs = (patch) => new Promise(resolve => {
+    chrome.storage.local.set(patch, () => resolve());
+  });
+
+  const dock = document.createElement('div');
+  dock.setAttribute('data-afterthink-kai-dock', 'true');
+  Object.assign(dock.style, {
+    position: 'fixed', right: '22px', bottom: '22px', zIndex: '2147483647',
+    display: 'flex', alignItems: 'center', gap: '8px',
+    padding: '6px 10px', borderRadius: '999px',
+    background: 'rgba(15, 10, 35, 0.92)',
+    border: '1px solid rgba(255, 255, 255, 0.24)',
+    boxShadow: '0 6px 24px rgba(0, 0, 0, 0.4)',
+    font: '600 13px system-ui, -apple-system, sans-serif', color: '#fff'
+  });
+
+  const modeBtn = document.createElement('button');
+  modeBtn.type = 'button';
+  Object.assign(modeBtn.style, {
+    border: '1px solid rgba(255, 255, 255, 0.25)',
+    borderRadius: '999px', padding: '7px 12px',
+    cursor: 'pointer', font: '600 12px system-ui, -apple-system, sans-serif',
+    color: '#fff', transition: 'background 0.15s ease, opacity 0.15s ease'
+  });
+
+  const askBtn = document.createElement('button');
+  askBtn.type = 'button';
+  askBtn.textContent = '💜 Ask Kai';
+  askBtn.setAttribute('aria-label', 'Ask Kai');
+  Object.assign(askBtn.style, {
+    border: '0', borderRadius: '999px', padding: '10px 16px',
+    background: 'linear-gradient(120deg,#6d28d9,#ec4899)', color: '#fff',
+    font: '600 14px system-ui, -apple-system, sans-serif', cursor: 'pointer',
+    boxShadow: '0 4px 16px rgba(0, 0, 0, 0.3)'
+  });
+
+  let websiteAccessMode = false;
+
+  const renderModeBtn = () => {
+    if (websiteAccessMode) {
+      modeBtn.textContent = '🌐 Site Access: ON';
+      modeBtn.title = 'Website Access Mode is ON: Kai can read selected/page text and URL when you click Ask Kai. Click to turn OFF.';
+      modeBtn.style.background = 'rgba(16, 185, 129, 0.28)';
+      modeBtn.style.borderColor = 'rgba(52, 211, 153, 0.7)';
+    } else {
+      modeBtn.textContent = '🔒 Site Access: OFF';
+      modeBtn.title = 'Website Access Mode is OFF: Kai will NOT access website text or URLs. Click to enable when you want.';
+      modeBtn.style.background = 'rgba(255, 255, 255, 0.10)';
+      modeBtn.style.borderColor = 'rgba(255, 255, 255, 0.22)';
+    }
+  };
+
+  getPrefs().then(({ websiteAccessMode: savedMode }) => {
+    websiteAccessMode = savedMode;
+    renderModeBtn();
+  });
+
+  modeBtn.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    websiteAccessMode = !websiteAccessMode;
+    await setPrefs({ kaiWebsiteAccessMode: websiteAccessMode });
+    renderModeBtn();
+  });
+
+  const buildTargetUrl = (rawUrl, canAccessSite, selected) => {
+    const target = new URL(rawUrl.trim());
+    if (canAccessSite) {
+      if (selected) {
+        target.searchParams.set(
+          'kai_prompt',
+          'Help me understand this selected website text safely: ' + selected.slice(0, 5000)
+        );
+      } else {
+        const pageSnippet = (document.body?.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 3500);
+        target.searchParams.set(
+          'kai_prompt',
+          'Help me understand this webpage safely: ' + document.title + ' (' + location.href + ')' +
+          (pageSnippet ? ' — Excerpt: ' + pageSnippet : '')
+        );
+      }
+    } else {
+      target.searchParams.set(
+        'kai_prompt',
+        'Hi Kai! Website Access Mode is currently OFF, so I am chatting without sharing this webpage.'
+      );
+    }
+    return target.toString();
+  };
+
+  askBtn.addEventListener('click', async () => {
+    const prefs = await getPrefs();
+    const canAccessSite = Boolean(prefs.websiteAccessMode);
+    const selected = canAccessSite ? (window.getSelection()?.toString() || '').trim() : '';
+
+    let appUrl = (prefs.appUrl || '').trim();
+    if (!appUrl) {
+      const entered = prompt('Paste your deployed AFTERTHINK AI app URL (https://...):', '');
+      if (!entered) return;
+      appUrl = entered.trim();
+      if (!/^https?:\\/\\//i.test(appUrl)) {
+        alert('Please enter a full URL beginning with https:// or http://');
+        return;
+      }
+      await setPrefs({ kaiAppUrl: appUrl });
+    }
+
+    let finalUrl = '';
+    try {
+      finalUrl = buildTargetUrl(appUrl, canAccessSite, selected);
+    } catch (e) {
+      alert('The saved app URL is not valid. Updating URL...');
+      const resetUrl = prompt('Paste your valid deployed AFTERTHINK AI app URL (https://...):', appUrl);
+      if (!resetUrl || !/^https?:\\/\\//i.test(resetUrl.trim())) return;
+      appUrl = resetUrl.trim();
+      await setPrefs({ kaiAppUrl: appUrl });
+      try {
+        finalUrl = buildTargetUrl(appUrl, canAccessSite, selected);
+      } catch (e2) {
+        alert('Could not open URL.');
+        return;
+      }
+    }
+
+    try {
+      chrome.runtime.sendMessage({ type: 'OPEN_KAI_TAB', url: finalUrl }, (res) => {
+        if (chrome.runtime.lastError || !res || !res.ok) {
+          const link = document.createElement('a');
+          link.href = finalUrl;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        }
+      });
+    } catch (e) {
+      window.open(finalUrl, '_blank', 'noopener,noreferrer');
+    }
+  });
+
+  dock.appendChild(modeBtn);
+  dock.appendChild(askBtn);
+  document.documentElement.appendChild(dock);
+})();\'\'\'
+
+    readme = """KAI ANYWHERE - INSTALLATION & WEBSITE ACCESS MODE
+
+1. Extract this ZIP to a folder.
+2. Open chrome://extensions in Google Chrome.
+3. Turn on Developer mode.
+4. Choose Load unpacked and select the extracted folder.
+5. Open a normal webpage. A floating bar appears with:
+   - 🔒 Site Access: OFF / 🌐 Site Access: ON (toggle Website Access Mode whenever you want)
+   - 💜 Ask Kai (opens your deployed AFTERTHINK AI app in a new tab)
+6. When Website Access Mode is OFF, no webpage text, selection, or URL is sent to Kai.
+7. When Website Access Mode is ON, clicking Ask Kai sends your selected text (or page title, URL, and page excerpt if nothing is selected) to your deployed AFTERTHINK AI app.
+
+The extension opens your own deployed AFTERTHINK AI app in a new tab; it does not contain your Gemini API key. The app must be deployed and reachable. Browser-internal pages (chrome://), Chrome Web Store pages, and some protected pages do not allow extensions to inject controls.
+"""
+
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("manifest.json", json.dumps(manifest, indent=2))
+        archive.writestr("background.js", background_js)
+        archive.writestr("content.js", content_js)
+        archive.writestr("README.txt", readme)
+    return output.getvalue()'''
+
+final_app_code = base_src[:s_idx] + fixed_ext_fn + base_src[e_idx:]
+compile(final_app_code, "app.py", "exec")
+
+# Verify build_kai_extension_zip runs cleanly
+import zipfile, io, json, re
+m = re.search(r"(def build_kai_extension_zip\(\):.*?)(?=\ndef to_text)", final_app_code, re.S)
+ns = {"io": io, "zipfile": zipfile, "json": json}
+exec(m.group(1), ns)
+zbytes = ns["build_kai_extension_zip"]()
+with zipfile.ZipFile(io.BytesIO(zbytes)) as zf:
+    assert set(zf.namelist()) == {"manifest.json", "background.js", "content.js", "README.txt"}
+
+with open("app.py", "w", encoding="utf-8") as f:
+    f.write(final_app_code)
+
+print("Verified app.py! Lines:", len(final_app_code.splitlines()))
+
+Code output
+Verified app.py! Lines: 2022
+
+Here is the complete, fixed app.py with background_js and content_js properly defined inside build_kai_extension_zip() and all existing AFTERTHINK AI features intact.   
+afterthink_ai_updated.py
++ 2
+
+PY icon
+app
 """
 AFTERTHINK AI (Gemini Edition)
 
@@ -2246,8 +2843,7 @@ else:
         file_name="afterthink_history.json",
         mime="application/json",
     )
-    if col_b.button(t("hist_clear")):
-        st.session_state.history = []
+    if col_b.button(t("hist_clear")):st.session_state.history = []
         save_history_file()
         st.rerun()
 
@@ -2256,5 +2852,3 @@ else:
 st.divider()
 st.write("💜 AFTERTHINK AI")
 st.caption(t("footer_cap"))
-
-```
