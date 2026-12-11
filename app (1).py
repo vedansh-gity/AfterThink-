@@ -1,5 +1,5 @@
 """
-AFTERTHINK AI (Gemini Edition)
+AFTERTHINK AI 
 
 FEATURES INCLUDED
   1. 🌐 Multi-language  (UI in English, Hindi, Kannada, Spanish, French;
@@ -1042,12 +1042,12 @@ def speak_kai(text_to_speak):
 # 🌐 KAI ANYWHERE: downloadable Chrome companion extension
 # ------------------------------------------------------------
 def build_kai_extension_zip():
-    # Build the floating browser launcher.
+    # Build the floating browser launcher with an explicit Website Access Mode toggle.
     manifest = {
         "manifest_version": 3,
         "name": "Kai Anywhere - AFTERTHINK AI",
-        "version": "1.0.0",
-        "description": "Open Kai from supported webpages and ask about selected text.",
+        "version": "1.1.0",
+        "description": "Open Kai from supported webpages with an optional Website Access Mode toggle.",
         "permissions": ["storage"],
         "host_permissions": ["<all_urls>"],
         "content_scripts": [{
@@ -1059,23 +1059,88 @@ def build_kai_extension_zip():
     content_js = r'''(() => {
   if (window.__afterthinkKaiInstalled) return;
   window.__afterthinkKaiInstalled = true;
-  const button = document.createElement('button');
-  button.textContent = '💜 Ask Kai';
-  button.setAttribute('aria-label', 'Ask Kai about this page');
-  Object.assign(button.style, {
-    position: 'fixed', right: '22px', bottom: '22px', zIndex: '2147483647',
-    border: '0', borderRadius: '999px', padding: '13px 18px',
-    background: 'linear-gradient(120deg,#6d28d9,#ec4899)', color: '#fff',
-    font: '600 14px system-ui,sans-serif', cursor: 'pointer',
-    boxShadow: '0 5px 24px rgba(0,0,0,.35)'
+
+  const getPrefs = () => new Promise(resolve => {
+    chrome.storage.local.get(['kaiAppUrl', 'kaiWebsiteAccessMode'], data => {
+      resolve({
+        appUrl: data.kaiAppUrl || '',
+        websiteAccessMode: Boolean(data.kaiWebsiteAccessMode)
+      });
+    });
   });
-  button.addEventListener('click', async () => {
-    const selected = (window.getSelection()?.toString() || '').trim();
+
+  const setPrefs = (patch) => new Promise(resolve => {
+    chrome.storage.local.set(patch, () => resolve());
+  });
+
+  const dock = document.createElement('div');
+  dock.setAttribute('data-afterthink-kai-dock', 'true');
+  Object.assign(dock.style, {
+    position: 'fixed', right: '22px', bottom: '22px', zIndex: '2147483647',
+    display: 'flex', alignItems: 'center', gap: '8px',
+    padding: '6px 10px', borderRadius: '999px',
+    background: 'rgba(15, 10, 35, 0.92)',
+    border: '1px solid rgba(255, 255, 255, 0.24)',
+    boxShadow: '0 6px 24px rgba(0, 0, 0, 0.4)',
+    font: '600 13px system-ui, -apple-system, sans-serif', color: '#fff'
+  });
+
+  const modeBtn = document.createElement('button');
+  modeBtn.type = 'button';
+  Object.assign(modeBtn.style, {
+    border: '1px solid rgba(255, 255, 255, 0.25)',
+    borderRadius: '999px', padding: '7px 12px',
+    cursor: 'pointer', font: '600 12px system-ui, -apple-system, sans-serif',
+    color: '#fff', transition: 'background 0.15s ease, opacity 0.15s ease'
+  });
+
+  const askBtn = document.createElement('button');
+  askBtn.type = 'button';
+  askBtn.textContent = '💜 Ask Kai';
+  askBtn.setAttribute('aria-label', 'Ask Kai');
+  Object.assign(askBtn.style, {
+    border: '0', borderRadius: '999px', padding: '10px 16px',
+    background: 'linear-gradient(120deg,#6d28d9,#ec4899)', color: '#fff',
+    font: '600 14px system-ui, -apple-system, sans-serif', cursor: 'pointer',
+    boxShadow: '0 4px 16px rgba(0, 0, 0, 0.3)'
+  });
+
+  let websiteAccessMode = false;
+
+  const renderModeBtn = () => {
+    if (websiteAccessMode) {
+      modeBtn.textContent = '🌐 Site Access: ON';
+      modeBtn.title = 'Website Access Mode is ON: Kai can read selected/page text and URL when you click Ask Kai. Click to turn OFF.';
+      modeBtn.style.background = 'rgba(16, 185, 129, 0.28)';
+      modeBtn.style.borderColor = 'rgba(52, 211, 153, 0.7)';
+    } else {
+      modeBtn.textContent = '🔒 Site Access: OFF';
+      modeBtn.title = 'Website Access Mode is OFF: Kai will NOT access website text or URLs. Click to enable when you want.';
+      modeBtn.style.background = 'rgba(255, 255, 255, 0.10)';
+      modeBtn.style.borderColor = 'rgba(255, 255, 255, 0.22)';
+    }
+  };
+
+  getPrefs().then(({ websiteAccessMode: savedMode }) => {
+    websiteAccessMode = savedMode;
+    renderModeBtn();
+  });
+
+  modeBtn.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    websiteAccessMode = !websiteAccessMode;
+    await setPrefs({ kaiWebsiteAccessMode: websiteAccessMode });
+    renderModeBtn();
+  });
+
+  askBtn.addEventListener('click', async () => {
+    const prefs = await getPrefs();
+    const canAccessSite = Boolean(prefs.websiteAccessMode);
+    const selected = canAccessSite ? (window.getSelection()?.toString() || '').trim() : '';
     const openedTab = window.open('about:blank', '_blank');
     if (!openedTab) { alert('Allow pop-ups for this site to open Kai.'); return; }
-    let appUrl = await new Promise(resolve => {
-      chrome.storage.local.get(['kaiAppUrl'], data => resolve(data.kaiAppUrl || ''));
-    });
+
+    let appUrl = prefs.appUrl;
     if (!appUrl) {
       appUrl = prompt('Paste your deployed AFTERTHINK AI app URL (https://...):', '');
       if (!appUrl) { openedTab.close(); return; }
@@ -1083,25 +1148,50 @@ def build_kai_extension_zip():
       if (!/^https?:\/\//i.test(appUrl)) {
         alert('Please enter a full URL beginning with https:// or http://'); openedTab.close(); return;
       }
-      chrome.storage.local.set({kaiAppUrl: appUrl});
+      await setPrefs({ kaiAppUrl: appUrl });
     }
+
     try {
       const target = new URL(appUrl);
-      if (selected) target.searchParams.set('kai_prompt', 'Help me understand this page/text safely: ' + selected.slice(0, 5000));
-      else target.searchParams.set('kai_prompt', 'Help me understand this webpage safely: ' + document.title + ' — ' + location.href);
+      if (canAccessSite) {
+        if (selected) {
+          target.searchParams.set(
+            'kai_prompt',
+            'Help me understand this selected website text safely: ' + selected.slice(0, 5000)
+          );
+        } else {
+          const pageSnippet = (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 3500);
+          target.searchParams.set(
+            'kai_prompt',
+            'Help me understand this webpage safely: ' + document.title + ' (' + location.href + ')' +
+            (pageSnippet ? ' — Excerpt: ' + pageSnippet : '')
+          );
+        }
+      } else {
+        target.searchParams.set(
+          'kai_prompt',
+          'Hi Kai! Website Access Mode is currently OFF, so I am chatting without sharing this webpage.'
+        );
+      }
       openedTab.location.href = target.toString();
     } catch (e) { openedTab.close(); alert('The saved app URL is not valid.'); }
   });
-  document.documentElement.appendChild(button);
+
+  dock.appendChild(modeBtn);
+  dock.appendChild(askBtn);
+  document.documentElement.appendChild(dock);
 })();'''
-    readme = """KAI ANYWHERE - INSTALLATION
+    readme = """KAI ANYWHERE - INSTALLATION & WEBSITE ACCESS MODE
 
 1. Extract this ZIP to a folder.
 2. Open chrome://extensions in Google Chrome.
 3. Turn on Developer mode.
 4. Choose Load unpacked and select the extracted folder.
-5. Open a normal webpage. A floating 💜 Ask Kai button appears.
-6. Click it, paste your deployed AFTERTHINK AI URL when asked, and select text first if you want Kai to review that text.
+5. Open a normal webpage. A floating bar appears with:
+   - 🔒 Site Access: OFF / 🌐 Site Access: ON (toggle Website Access Mode whenever you want)
+   - 💜 Ask Kai (opens your deployed AFTERTHINK AI app in a new tab)
+6. When Website Access Mode is OFF, no webpage text, selection, or URL is sent to Kai.
+7. When Website Access Mode is ON, clicking Ask Kai sends your selected text (or page title, URL, and page excerpt if nothing is selected) to your deployed AFTERTHINK AI app.
 
 The extension opens your own deployed AFTERTHINK AI app in a new tab; it does not contain your Gemini API key. The app must be deployed and reachable. Browser-internal pages (chrome://), Chrome Web Store pages, and some protected pages do not allow extensions to inject controls.
 """
@@ -1721,7 +1811,7 @@ if "kai_alert" not in st.session_state:
 
 # Extension launcher: installs as a floating helper on websites you choose.
 st.markdown("**🌐 Kai Anywhere — use Kai from other websites**")
-st.caption("Download the Chrome companion, install it once, and its floating button can open Kai from supported webpages.")
+st.caption("Download the Chrome companion, install it once, and toggle Website Access Mode (ON/OFF) whenever you want Kai to access webpages.")
 st.download_button(
     "⬇️ Get Kai Chrome Extension",
     data=build_kai_extension_zip(),
