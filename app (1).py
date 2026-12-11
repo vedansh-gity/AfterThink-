@@ -6,11 +6,11 @@ FEATURES INCLUDED
                          AI replies in 11 languages)
   2. 📜 Usage history   (session history + optional save to a file + download)
   3. 🖼️ Picture upload  (screenshots / pictures are sent to Gemini)
-  4. 🎙️ Audio           (record with the microphone OR upload / drag-and-drop
-                         an audio file; it is transcribed and used as input)
+  4. 🎙️ Audio           (record or upload audio; Kai can understand it directly)
+  5. 💬 Kai Anywhere    (multilingual chat with image/audio attachments + Chrome helper)
 
 Install:
-    pip install "streamlit>=1.39" "google-genai>=3.9.0" pillow
+    pip install "streamlit>=1.41" "google-genai>=3.9.0" pillow
 """
 
 import io
@@ -18,6 +18,7 @@ import re
 import json
 import wave
 import hashlib
+import zipfile
 from datetime import datetime
 from pathlib import Path
 
@@ -951,23 +952,43 @@ def ask_ai_json(prompt, image=None):
         return None
 
 
-def ask_kai(history):
-    """Send Kai's multi-turn conversation to Gemini and return the latest reply."""
+def ask_kai(history, image=None, audio_bytes=None, audio_mime=None):
+    """Send Kai's multi-turn conversation and optional image/audio to Gemini."""
     client = get_client()
     if client is None:
         return None
     try:
         gemini_contents = []
-        for item in history:
+        for index, item in enumerate(history):
             role = "model" if item.get("role") == "assistant" else "user"
-            gemini_contents.append(
-                types.Content(
-                    role=role,
-                    parts=[types.Part.from_text(text=item.get("content", ""))],
-                )
-            )
+            parts = [types.Part.from_text(text=item.get("content", ""))]
+            # Attach media only to the newest user turn.
+            if index == len(history) - 1 and role == "user":
+                image_part = _image_to_part(image)
+                if image_part is not None:
+                    parts.append(image_part)
+                if audio_bytes:
+                    parts.append(types.Part.from_bytes(
+                        data=audio_bytes,
+                        mime_type=audio_mime or "audio/wav",
+                    ))
+                    parts.append(types.Part.from_text(
+                        text="Understand the attached audio directly. Detect the language being spoken. "
+                             "Reply in that same language. Do not require an English transcript."
+                    ))
+            gemini_contents.append(types.Content(role=role, parts=parts))
+
+        language_rule = (
+            "Automatically identify the language of the latest user message. "
+            "Reply in exactly that same language, including when it is Hindi, Kannada, "
+            "Tamil, Telugu, Bengali, Marathi, Spanish, French, German, Portuguese, "
+            "English, or a mixture. If the message is mixed-language, naturally mirror "
+            "the user's mix. Do not force the app's selected interface language. "
+            "If the latest message is an image or audio, infer the language from any "
+            "text or speech in it when possible."
+        )
         config = types.GenerateContentConfig(
-            system_instruction=KAI_PROMPT + f" Always reply in {ai_language}.",
+            system_instruction=KAI_PROMPT + " " + language_rule,
             temperature=0.8,
         )
         with st.spinner(t("kai_typing")):
@@ -991,7 +1012,8 @@ def speak_kai(text_to_speak):
         with st.spinner("Kai is preparing a voice reply..."):
             response = client.models.generate_content(
                 model=TTS_MODEL,
-                contents=text_to_speak[:4000],
+                contents=("Detect the language of the following text and speak it naturally in that same language. "
+                          "Do not translate it. Text: " + text_to_speak[:3800]),
                 config=types.GenerateContentConfig(
                     response_modalities=["AUDIO"],
                     speech_config=types.SpeechConfig(
@@ -1014,6 +1036,81 @@ def speak_kai(text_to_speak):
     except Exception as error:
         st.warning(f"Kai could not create the voice reply ({type(error).__name__}). Please try again.")
         return None
+
+
+# ------------------------------------------------------------
+# 🌐 KAI ANYWHERE: downloadable Chrome companion extension
+# ------------------------------------------------------------
+def build_kai_extension_zip():
+    # Build the floating browser launcher.
+    manifest = {
+        "manifest_version": 3,
+        "name": "Kai Anywhere - AFTERTHINK AI",
+        "version": "1.0.0",
+        "description": "Open Kai from supported webpages and ask about selected text.",
+        "permissions": ["storage"],
+        "host_permissions": ["<all_urls>"],
+        "content_scripts": [{
+            "matches": ["<all_urls>"],
+            "js": ["content.js"],
+            "run_at": "document_idle"
+        }]
+    }
+    content_js = r'''(() => {
+  if (window.__afterthinkKaiInstalled) return;
+  window.__afterthinkKaiInstalled = true;
+  const button = document.createElement('button');
+  button.textContent = '💜 Ask Kai';
+  button.setAttribute('aria-label', 'Ask Kai about this page');
+  Object.assign(button.style, {
+    position: 'fixed', right: '22px', bottom: '22px', zIndex: '2147483647',
+    border: '0', borderRadius: '999px', padding: '13px 18px',
+    background: 'linear-gradient(120deg,#6d28d9,#ec4899)', color: '#fff',
+    font: '600 14px system-ui,sans-serif', cursor: 'pointer',
+    boxShadow: '0 5px 24px rgba(0,0,0,.35)'
+  });
+  button.addEventListener('click', async () => {
+    const selected = (window.getSelection()?.toString() || '').trim();
+    const openedTab = window.open('about:blank', '_blank');
+    if (!openedTab) { alert('Allow pop-ups for this site to open Kai.'); return; }
+    let appUrl = await new Promise(resolve => {
+      chrome.storage.local.get(['kaiAppUrl'], data => resolve(data.kaiAppUrl || ''));
+    });
+    if (!appUrl) {
+      appUrl = prompt('Paste your deployed AFTERTHINK AI app URL (https://...):', '');
+      if (!appUrl) { openedTab.close(); return; }
+      appUrl = appUrl.trim();
+      if (!/^https?:\/\//i.test(appUrl)) {
+        alert('Please enter a full URL beginning with https:// or http://'); openedTab.close(); return;
+      }
+      chrome.storage.local.set({kaiAppUrl: appUrl});
+    }
+    try {
+      const target = new URL(appUrl);
+      if (selected) target.searchParams.set('kai_prompt', 'Help me understand this page/text safely: ' + selected.slice(0, 5000));
+      else target.searchParams.set('kai_prompt', 'Help me understand this webpage safely: ' + document.title + ' — ' + location.href);
+      openedTab.location.href = target.toString();
+    } catch (e) { openedTab.close(); alert('The saved app URL is not valid.'); }
+  });
+  document.documentElement.appendChild(button);
+})();'''
+    readme = """KAI ANYWHERE - INSTALLATION
+
+1. Extract this ZIP to a folder.
+2. Open chrome://extensions in Google Chrome.
+3. Turn on Developer mode.
+4. Choose Load unpacked and select the extracted folder.
+5. Open a normal webpage. A floating 💜 Ask Kai button appears.
+6. Click it, paste your deployed AFTERTHINK AI URL when asked, and select text first if you want Kai to review that text.
+
+The extension opens your own deployed AFTERTHINK AI app in a new tab; it does not contain your Gemini API key. The app must be deployed and reachable. Browser-internal pages (chrome://), Chrome Web Store pages, and some protected pages do not allow extensions to inject controls.
+"""
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("manifest.json", json.dumps(manifest, indent=2))
+        archive.writestr("content.js", content_js)
+        archive.writestr("README.txt", readme)
+    return output.getvalue()
 
 
 def to_text(value):
@@ -1622,6 +1719,26 @@ if "kai_chat" not in st.session_state:
 if "kai_alert" not in st.session_state:
     st.session_state.kai_alert = False
 
+# Extension launcher: installs as a floating helper on websites you choose.
+st.markdown("**🌐 Kai Anywhere — use Kai from other websites**")
+st.caption("Download the Chrome companion, install it once, and its floating button can open Kai from supported webpages.")
+st.download_button(
+    "⬇️ Get Kai Chrome Extension",
+    data=build_kai_extension_zip(),
+    file_name="kai_anywhere_chrome_extension.zip",
+    mime="application/zip",
+    help="After downloading, follow the included README to load it in Chrome.",
+)
+
+# A prompt passed from the Kai Anywhere extension is placed into the chat box.
+try:
+    extension_prompt = st.query_params.get("kai_prompt", "")
+except Exception:
+    extension_prompt = ""
+if extension_prompt and not st.session_state.get("kai_extension_prompt_loaded"):
+    st.session_state.kai_prefill = str(extension_prompt)[:5000]
+    st.session_state.kai_extension_prompt_loaded = True
+
 starter_choice = None
 starter_cols = st.columns(2)
 for i in range(4):
@@ -1632,11 +1749,36 @@ for i in range(4):
 with st.form("kai_form", clear_on_submit=True):
     typed = st.text_input(
         t("kai_input"),
-        placeholder=t("kai_ph")
+        placeholder=t("kai_ph"),
+        value=st.session_state.pop("kai_prefill", ""),
+    )
+    kai_image_upload = st.file_uploader(
+        "🖼️ Add an image to Kai (optional)",
+        type=["png", "jpg", "jpeg", "webp"],
+        key="kai_image_upload",
+    )
+    kai_audio_recording = st.audio_input("🎙️ Record audio for Kai (optional)", key="kai_audio_recording")
+    kai_audio_upload = st.file_uploader(
+        "Or upload / drag and drop an audio file",
+        type=["wav", "mp3", "ogg", "flac", "aac", "m4a", "webm"],
+        key="kai_audio_upload",
     )
     sent = st.form_submit_button(t("send"))
 
+kai_image = load_image(kai_image_upload)
+if kai_image is not None:
+    st.image(kai_image, caption="Image attached to Kai", width=260)
+
+kai_audio_source = kai_audio_recording or kai_audio_upload
+kai_audio_bytes = kai_audio_source.getvalue() if kai_audio_source is not None else None
+kai_audio_mime = getattr(kai_audio_source, "type", None) if kai_audio_source is not None else None
+if kai_audio_bytes and len(kai_audio_bytes) > MAX_AUDIO_MB * 1024 * 1024:
+    st.warning(t("audio_big", mb=MAX_AUDIO_MB))
+    kai_audio_bytes = None
+
 user_message = starter_choice or (typed.strip() if sent else "")
+if sent and not user_message and (kai_image is not None or kai_audio_bytes):
+    user_message = "Please look at the attached image and/or understand the attached audio, then help me."
 
 if user_message:
     if is_crisis(user_message):
@@ -1649,14 +1791,21 @@ if user_message:
     if not key_is_set:
         kai_answer = t("kai_need_key")
     else:
-        kai_answer = ask_kai(st.session_state.kai_chat)
+        kai_answer = ask_kai(
+            st.session_state.kai_chat,
+            image=kai_image if sent else None,
+            audio_bytes=kai_audio_bytes if sent else None,
+            audio_mime=kai_audio_mime if sent else None,
+        )
         if kai_answer is None:
             kai_answer = t("kai_fail")
 
     st.session_state.kai_chat.append(
         {"role": "assistant", "content": kai_answer.strip()}
     )
-    log_history("f_kai", user_message, kai_answer.strip())
+    attachment_note = " [image attached]" if kai_image is not None and sent else ""
+    attachment_note += " [audio attached]" if kai_audio_bytes and sent else ""
+    log_history("f_kai", user_message + attachment_note, kai_answer.strip())
 
 if st.session_state.kai_alert:
     st.error(t("kai_alert"))
