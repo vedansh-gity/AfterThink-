@@ -3,34 +3,22 @@ AFTERTHINK AI
 
 FEATURES INCLUDED
   1. 🌐 Multi-language  (UI in English, Hindi, Kannada, Spanish, French;
-                         AI replies in 12 languages)
+                         AI replies in 11 languages)
   2. 📜 Usage history   (session history + optional save to a file + download)
   3. 🖼️ Picture upload  (screenshots / pictures are sent to OpenAI)
   4. 🎙️ Audio           (record with the microphone OR upload / drag-and-drop
                          an audio file; it is transcribed and used as input)
 
 Install:
-    pip install "streamlit>=1.39" openai pillow
+    pip install "streamlit>=1.39" "openai>=1.70" pillow
 (Streamlit 1.39+ is needed for the microphone recorder. Older versions still
 work, but only with audio-file upload.)
-
-
 """
 
-import os
 import io
 import re
 import json
-import hashlib
-from datetime import datetime
-from pathlib import Path
-
-import streamlit as st
-from openai import OpenAI
-import os
-import io
-import re
-import json
+import base64
 import hashlib
 from datetime import datetime
 from pathlib import Path
@@ -54,9 +42,6 @@ st.set_page_config(
 )
 
 
-# ------------------------------------------------------------
-# 🔑 LOAD API KEY FROM .env FILE
-# ------------------------------------------------------------
 # ------------------------------------------------------------
 # 🔑 LOAD API KEY FROM STREAMLIT SECRETS
 # ------------------------------------------------------------
@@ -108,9 +93,8 @@ UI = {
         "cat_contact": "Contact details",
         "cat_school": "School / place",
         "ai_settings": "🤖 AI settings",
-        "ai_on": "AI mode on ✨ (key loaded from .env)",
-        "ai_no_env": "No .env file found next to this script. The app uses simple keyword mode.",
-        "ai_no_key": "A .env file was found, but it has no OPENAI_API_KEY line. The app uses simple keyword mode.",
+        "ai_on": "AI mode on ✨ (key loaded from Streamlit secrets)",
+        "ai_no_key": "No OPENAI_API_KEY found in Streamlit secrets. The app uses simple keyword mode.",
         "history_settings": "📜 History",
         "save_history": "Save history on this device (file)",
         "save_history_help": "Off by default. Only turn this on if you are the only person using this computer.",
@@ -190,7 +174,7 @@ UI = {
         "kai_input": "Talk to Kai...",
         "kai_ph": "Example: Someone keeps leaving me out of our group chat",
         "send": "Send 💬",
-        "kai_need_key": "I need the OpenAI API key from your .env file to chat. 🔑 Until then, remember: pause, do not reply, and tell a grown-up you trust. 💜",
+        "kai_need_key": "I need the OPENAI_API_KEY in Streamlit secrets to chat. 🔑 Until then, remember: pause, do not reply, and tell a grown-up you trust. 💜",
         "kai_fail": "Oh no, I had a problem and could not answer. 😕 Please try again in a moment.",
         "kai_problem": "Kai had a problem. ({err})",
         "kai_typing": "Kai is typing...",
@@ -226,9 +210,8 @@ UI = {
         "cat_contact": "संपर्क जानकारी",
         "cat_school": "स्कूल / जगह",
         "ai_settings": "🤖 AI सेटिंग्स",
-        "ai_on": "AI मोड चालू ✨ (की .env से मिली)",
-        "ai_no_env": "इस स्क्रिप्ट के पास .env फ़ाइल नहीं मिली। ऐप सरल कीवर्ड मोड में चलेगा।",
-        "ai_no_key": ".env फ़ाइल मिली, पर उसमें OPENAI_API_KEY नहीं है। ऐप सरल कीवर्ड मोड में चलेगा।",
+        "ai_on": "AI मोड चालू ✨ (की Streamlit secrets से मिली)",
+        "ai_no_key": "Streamlit secrets में OPENAI_API_KEY नहीं मिली। ऐप सरल कीवर्ड मोड में चलेगा।",
         "history_settings": "📜 इतिहास",
         "save_history": "इतिहास इस डिवाइस पर सेव करें (फ़ाइल)",
         "save_history_help": "डिफ़ॉल्ट रूप से बंद। इसे तभी चालू करें जब इस कंप्यूटर को सिर्फ़ आप इस्तेमाल करते हों।",
@@ -308,7 +291,7 @@ UI = {
         "kai_input": "काई से बात करें...",
         "kai_ph": "उदाहरण: कोई मुझे हमारे ग्रुप चैट से बाहर रखता है",
         "send": "भेजें 💬",
-        "kai_need_key": "बात करने के लिए मुझे आपकी .env फ़ाइल से OpenAI API key चाहिए। 🔑 तब तक याद रखें: रुकें, जवाब न दें, और किसी भरोसेमंद बड़े को बताएँ। 💜",
+        "kai_need_key": "बात करने के लिए मुझे Streamlit secrets में OpenAI API key चाहिए। 🔑 तब तक याद रखें: रुकें, जवाब न दें, और किसी भरोसेमंद बड़े को बताएँ। 💜",
         "kai_fail": "अरे, मुझसे कुछ गड़बड़ हो गई और मैं जवाब नहीं दे सका। 😕 कृपया थोड़ी देर में फिर कोशिश करें।",
         "kai_problem": "काई को समस्या हुई। ({err})",
         "kai_typing": "काई लिख रहा है...",
@@ -344,9 +327,8 @@ UI = {
         "cat_contact": "ಸಂಪರ್ಕ ವಿವರಗಳು",
         "cat_school": "ಶಾಲೆ / ಸ್ಥಳ",
         "ai_settings": "🤖 AI ಸೆಟ್ಟಿಂಗ್‌ಗಳು",
-        "ai_on": "AI ಮೋಡ್ ಆನ್ ✨ (.env ನಿಂದ ಕೀ ಸಿಕ್ಕಿದೆ)",
-        "ai_no_env": "ಈ ಸ್ಕ್ರಿಪ್ಟ್ ಪಕ್ಕದಲ್ಲಿ .env ಫೈಲ್ ಸಿಗಲಿಲ್ಲ. ಆ್ಯಪ್ ಸರಳ ಕೀವರ್ಡ್ ಮೋಡ್‌ನಲ್ಲಿ ಕೆಲಸ ಮಾಡುತ್ತದೆ.",
-        "ai_no_key": ".env ಫೈಲ್ ಸಿಕ್ಕಿದೆ, ಆದರೆ ಅದರಲ್ಲಿ OPENAI_API_KEY ಇಲ್ಲ. ಆ್ಯಪ್ ಸರಳ ಕೀವರ್ಡ್ ಮೋಡ್‌ನಲ್ಲಿ ಕೆಲಸ ಮಾಡುತ್ತದೆ.",
+        "ai_on": "AI ಮೋಡ್ ಆನ್ ✨ (Streamlit secrets ನಿಂದ ಕೀ ಸಿಕ್ಕಿದೆ)",
+        "ai_no_key": "Streamlit secrets ನಲ್ಲಿ OPENAI_API_KEY ಇಲ್ಲ. ಆ್ಯಪ್ ಸರಳ ಕೀವರ್ಡ್ ಮೋಡ್‌ನಲ್ಲಿ ಕೆಲಸ ಮಾಡುತ್ತದೆ.",
         "history_settings": "📜 ಇತಿಹಾಸ",
         "save_history": "ಇತಿಹಾಸವನ್ನು ಈ ಸಾಧನದಲ್ಲಿ ಉಳಿಸಿ (ಫೈಲ್)",
         "save_history_help": "ಡೀಫಾಲ್ಟ್ ಆಗಿ ಆಫ್. ಈ ಕಂಪ್ಯೂಟರ್ ಅನ್ನು ನೀವೊಬ್ಬರೇ ಬಳಸಿದರೆ ಮಾತ್ರ ಆನ್ ಮಾಡಿ.",
@@ -426,7 +408,7 @@ UI = {
         "kai_input": "ಕೈ ಜೊತೆ ಮಾತಾಡಿ...",
         "kai_ph": "ಉದಾಹರಣೆ: ಯಾರೋ ನನ್ನನ್ನು ನಮ್ಮ ಗ್ರೂಪ್ ಚಾಟ್‌ನಿಂದ ಹೊರಗಿಡುತ್ತಿದ್ದಾರೆ",
         "send": "ಕಳುಹಿಸಿ 💬",
-        "kai_need_key": "ಚಾಟ್ ಮಾಡಲು ನನಗೆ ನಿಮ್ಮ .env ಫೈಲ್‌ನಿಂದ OpenAI ಕೀ ಬೇಕು. 🔑 ಅಲ್ಲಿಯವರೆಗೆ ನೆನಪಿಡಿ: ನಿಲ್ಲಿ, ಉತ್ತರಿಸಬೇಡಿ, ಮತ್ತು ನಂಬಿಕಸ್ಥ ದೊಡ್ಡವರಿಗೆ ಹೇಳಿ. 💜",
+        "kai_need_key": "ಚಾಟ್ ಮಾಡಲು ನನಗೆ Streamlit secrets ನಲ್ಲಿ OpenAI ಕೀ ಬೇಕು. 🔑 ಅಲ್ಲಿಯವರೆಗೆ ನೆನಪಿಡಿ: ನಿಲ್ಲಿ, ಉತ್ತರಿಸಬೇಡಿ, ಮತ್ತು ನಂಬಿಕಸ್ಥ ದೊಡ್ಡವರಿಗೆ ಹೇಳಿ. 💜",
         "kai_fail": "ಅಯ್ಯೋ, ನನಗೆ ಸಮಸ್ಯೆಯಾಯಿತು, ಉತ್ತರಿಸಲು ಆಗಲಿಲ್ಲ. 😕 ದಯವಿಟ್ಟು ಸ್ವಲ್ಪ ಸಮಯದ ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
         "kai_problem": "ಕೈ ಗೆ ಸಮಸ್ಯೆಯಾಯಿತು. ({err})",
         "kai_typing": "ಕೈ ಬರೆಯುತ್ತಿದೆ...",
@@ -462,9 +444,8 @@ UI = {
         "cat_contact": "Datos de contacto",
         "cat_school": "Escuela / lugar",
         "ai_settings": "🤖 Ajustes de IA",
-        "ai_on": "Modo IA activado ✨ (clave cargada desde .env)",
-        "ai_no_env": "No se encontró un archivo .env junto a este script. La app usa el modo simple de palabras clave.",
-        "ai_no_key": "Se encontró un archivo .env, pero no tiene la línea OPENAI_API_KEY. La app usa el modo simple de palabras clave.",
+        "ai_on": "Modo IA activado ✨ (clave cargada desde Streamlit secrets)",
+        "ai_no_key": "No se encontró OPENAI_API_KEY en Streamlit secrets. La app usa el modo simple de palabras clave.",
         "history_settings": "📜 Historial",
         "save_history": "Guardar historial en este dispositivo (archivo)",
         "save_history_help": "Desactivado por defecto. Actívalo solo si eres la única persona que usa este ordenador.",
@@ -544,7 +525,7 @@ UI = {
         "kai_input": "Habla con Kai...",
         "kai_ph": "Ejemplo: Alguien me deja fuera del chat del grupo",
         "send": "Enviar 💬",
-        "kai_need_key": "Necesito la clave de OpenAI de tu archivo .env para chatear. 🔑 Mientras tanto, recuerda: haz una pausa, no respondas y cuéntaselo a un adulto de confianza. 💜",
+        "kai_need_key": "Necesito OPENAI_API_KEY en Streamlit secrets para chatear. 🔑 Mientras tanto, recuerda: haz una pausa, no respondas y cuéntaselo a un adulto de confianza. 💜",
         "kai_fail": "Oh no, tuve un problema y no pude responder. 😕 Inténtalo de nuevo en un momento.",
         "kai_problem": "Kai tuvo un problema. ({err})",
         "kai_typing": "Kai está escribiendo...",
@@ -580,9 +561,8 @@ UI = {
         "cat_contact": "Coordonnées",
         "cat_school": "École / lieu",
         "ai_settings": "🤖 Réglages IA",
-        "ai_on": "Mode IA activé ✨ (clé chargée depuis .env)",
-        "ai_no_env": "Aucun fichier .env trouvé à côté de ce script. L'application utilise le mode simple par mots-clés.",
-        "ai_no_key": "Un fichier .env a été trouvé, mais il n'a pas de ligne OPENAI_API_KEY. L'application utilise le mode simple par mots-clés.",
+        "ai_on": "Mode IA activé ✨ (clé chargée depuis Streamlit secrets)",
+        "ai_no_key": "Aucune clé OPENAI_API_KEY trouvée dans Streamlit secrets. L'application utilise le mode simple par mots-clés.",
         "history_settings": "📜 Historique",
         "save_history": "Enregistrer l'historique sur cet appareil (fichier)",
         "save_history_help": "Désactivé par défaut. Activez-le seulement si vous êtes la seule personne à utiliser cet ordinateur.",
@@ -662,7 +642,7 @@ UI = {
         "kai_input": "Parle à Kai...",
         "kai_ph": "Exemple : Quelqu'un me laisse toujours de côté dans notre groupe de discussion",
         "send": "Envoyer 💬",
-        "kai_need_key": "J'ai besoin de la clé OpenAI de ton fichier .env pour discuter. 🔑 En attendant, souviens-toi : fais une pause, ne réponds pas et parle à un adulte de confiance. 💜",
+        "kai_need_key": "J'ai besoin de OPENAI_API_KEY dans Streamlit secrets pour discuter. 🔑 En attendant, souviens-toi : fais une pause, ne réponds pas et parle à un adulte de confiance. 💜",
         "kai_fail": "Oh non, j'ai eu un problème et je n'ai pas pu répondre. 😕 Réessaie dans un instant.",
         "kai_problem": "Kai a eu un problème. ({err})",
         "kai_typing": "Kai écrit...",
@@ -758,7 +738,7 @@ selected_categories = st.sidebar.multiselect(
 
 
 # ------------------------------------------------------------
-# GOOGLE GENERATIVE AI (GEMINI) SETUP
+# OPENAI SETUP
 # ------------------------------------------------------------
 st.sidebar.markdown("---")
 st.sidebar.subheader(t("ai_settings"))
@@ -771,10 +751,7 @@ key_is_set = bool(api_key)
 if key_is_set:
     st.sidebar.success(t("ai_on"))
 else:
-    if not ENV_PATH.exists():
-        st.sidebar.warning(t("ai_no_env"))
-    else:
-        st.sidebar.warning(t("ai_no_key"))
+    st.sidebar.warning(t("ai_no_key"))
 
 
 # History settings
@@ -908,7 +885,6 @@ def _image_data_url(image):
         return None
     buffer = io.BytesIO()
     image.convert("RGB").save(buffer, format="JPEG", quality=88)
-    import base64
     encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
     return "data:image/jpeg;base64," + encoded
 
@@ -980,13 +956,19 @@ def speak_kai(text_to_speak):
         return None
     try:
         with st.spinner("Kai is preparing a voice reply..."):
-            audio_response = client.audio.speech.create(
-                model=TTS_MODEL,
-                voice=TTS_VOICE,
-                input=text_to_speak[:4000],
-                response_format="mp3",
-                instructions="Speak warmly, clearly, and naturally, like a kind and reassuring friend. Use a gentle pace.",
-            )
+            tts_kwargs = {
+                "model": TTS_MODEL,
+                "voice": TTS_VOICE,
+                "input": text_to_speak[:4000],
+                "response_format": "mp3",
+            }
+            try:
+                audio_response = client.audio.speech.create(
+                    **tts_kwargs,
+                    instructions="Speak warmly, clearly, and naturally, like a kind and reassuring friend. Use a gentle pace.",
+                )
+            except TypeError:
+                audio_response = client.audio.speech.create(**tts_kwargs)
         return audio_response.read()
     except Exception as error:
         st.warning(f"Kai could not create the voice reply ({type(error).__name__}). Please try again.")
@@ -1345,7 +1327,7 @@ def get_audio():
         if len(data) > MAX_AUDIO_MB * 1024 * 1024:
             st.warning(t("audio_big", mb=MAX_AUDIO_MB))
             return None
-        ext = uploaded_audio.name.rsplit(".", 1)[-1].lower()
+        ext = uploaded_audio.name.rsplit(".", 1)[-1].lower() if "." in uploaded_audio.name else "wav"
         return data, AUDIO_MIME.get(ext, "audio/wav")
     return None
 
@@ -1712,6 +1694,7 @@ for message_index, chat_message in enumerate(st.session_state.kai_chat):
 if st.button(t("new_chat")):
     st.session_state.kai_chat = []
     st.session_state.kai_alert = False
+    st.session_state.kai_audio = {}
     st.rerun()
 
 
