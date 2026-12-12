@@ -5,7 +5,9 @@ LAYOUT
   Main screen : EmotiGuide (Human Bridge, LIFECAST AI, Emotion Radar)
                 ChatWithKai (Kai)
                 BeforeYouPost (Digital DNA)
-  Sidebar     : Extension, History, Language, Web colour, Digital DNA words
+                MyHistory (usage history)
+                Shown as tiles; click one to open it.
+  Sidebar     : Extension, Language, Web colour, Digital DNA words
 
 FILE ORDER
   1. Settings   2. Translations   3. Helpers   4. Gemini   5. Kai voice
@@ -34,7 +36,7 @@ from PIL import Image
 # ============================================================
 # 1. SETTINGS
 # ============================================================
-st.set_page_config(page_title="AfterThink AI", page_icon="🛡️")
+st.set_page_config(page_title="AfterThink AI", page_icon="🛡️", layout="wide")
 
 HISTORY_PATH = Path(__file__).resolve().parent / "afterthink_history.json"
 API_KEY = st.secrets.get("GEMINI_API_KEY", "").strip()
@@ -1396,6 +1398,28 @@ hr {
 /* keep the invisible voice component from taking up space */
 iframe[height="0"] { display: none; }
 div[data-testid="stElementContainer"]:has(> iframe[height="0"]) { display: none; }
+
+.block-container { padding-top: 3.5rem !important; padding-bottom: 1rem !important;
+    padding-left: 1.5rem !important; padding-right: 1.5rem !important; }
+.hero { padding: 12px 20px; margin-bottom: 14px; }
+.hero h1 { padding: 0; font-size: 2.3rem; }
+
+/* home screen tiles */
+div[class*="st-key-tile_"] button {
+    width: 100%;
+    min-height: max(160px, calc((100vh - 270px) / 2));
+    border-radius: 18px !important;
+    border: 1px solid rgba(255,255,255,0.35) !important;
+    background: linear-gradient(135deg, __C2__, __C1__) !important;
+}
+.st-key-tile_kai button, .st-key-tile_post button {
+    background: linear-gradient(225deg, __C2__, __C1__) !important;
+}
+div[class*="st-key-tile_"] button p { font-size: 1.05rem; line-height: 2; }
+div[class*="st-key-tile_"] button strong { font-size: 2rem; }
+@media (max-width: 640px) {
+    div[class*="st-key-tile_"] button { min-height: 130px; }
+}
 </style>
 """
     for key, value in {"__C1__": c1, "__C2__": c2, "__C3__": c3,
@@ -1409,7 +1433,7 @@ div[data-testid="stElementContainer"]:has(> iframe[height="0"]) { display: none;
 # 8. SIDEBAR
 # ============================================================
 def render_history():
-    st.subheader(t("history"))
+    st.header(t("history"))
     st.checkbox(t("save_history"), key="persist_history",
                 help=t("save_history_help"))
     st.caption(t("hist_privacy"))
@@ -1421,7 +1445,7 @@ def render_history():
         format_func=lambda k: t("hist_all") if k == "all" else t(k),
         key="hist_filter",
     )
-    with st.container(height=300):
+    with st.container(height=420):
         for entry in list(reversed(st.session_state.history))[:50]:
             if chosen not in ("all", entry.get("feature")):
                 continue
@@ -1441,16 +1465,14 @@ def render_history():
 
 
 def render_sidebar():
-    """Draws the sidebar. History is filled last so it includes new entries."""
+    """Draws the sidebar and returns the chosen Digital DNA categories."""
     with st.sidebar:
         extension_box = st.container()
-        history_box = st.container()
         language_box = st.container()
         colour_box = st.container()
         dna_box = st.container()
 
     with language_box:  # chosen first so all other text is translated
-        st.divider()
         st.selectbox(t("lang_label"), list(LANGUAGES), key="lang_display")
 
     with extension_box:
@@ -1481,7 +1503,7 @@ def render_sidebar():
         for category in categories:
             st.caption(f"**{t('cat_' + category)}:** {', '.join(DNA_WORDS[category])}")
 
-    return history_box, categories
+    return categories
 
 
 # ============================================================
@@ -1884,8 +1906,36 @@ def render_digital_dna(categories):
             log_history("f_dna", describe_input(post, dna_image), " | ".join(output_parts))
 
 
+def open_page(page):
+    st.session_state.page = page
+
+
+def render_home():
+    """Four large tiles: two on each row."""
+    tiles = [
+        ("emoti", "💜 EmotiGuide", "Human Bridge, LIFECAST AI, Emotion Radar"),
+        ("kai", "💬 ChatWithKai", "Talk to Kai, your AI buddy"),
+        ("post", "🔐 BeforeYouPost", "Digital DNA"),
+        ("history", "📜 MyHistory", "See what you checked earlier"),
+    ]
+    for row in (tiles[:2], tiles[2:]):
+        for column, (page, name, about) in zip(st.columns(2), row):
+            column.button(f"**{name}**  \n{about}", key=f"tile_{page}",
+                          on_click=open_page, args=(page,),
+                          use_container_width=True)
+
+
 def main():
-    history_box, categories = render_sidebar()
+    # Keep these values when their page is closed (Streamlit drops them otherwise).
+    for key in ("situation_text", "dna_post", "persist_history"):
+        if key in st.session_state:
+            st.session_state[key] = st.session_state[key]
+
+    # Visitors arriving from the Chrome extension land straight on Kai.
+    if "page" not in st.session_state:
+        st.session_state.page = "kai" if st.query_params.get("kai_prompt") else "home"
+
+    categories = render_sidebar()
     init_history()
 
     st.markdown(
@@ -1896,18 +1946,19 @@ def main():
     if not API_KEY:
         st.warning(t("ai_no_key"))
 
-    names = ["💜 EmotiGuide", "💬 ChatWithKai", "🔐 BeforeYouPost"]
-    # Visitors arriving from the Chrome extension land straight on Kai.
-    start = names[1] if st.query_params.get("kai_prompt") else names[0]
-    emoti_tab, kai_tab, post_tab = st.tabs(names, default=start)
-    with emoti_tab:
-        render_emotiguide()
-    with kai_tab:
-        render_kai()
-    with post_tab:
-        render_digital_dna(categories)
+    page = st.session_state.page
+    if page == "home":
+        render_home()
+        return
 
-    with history_box:
+    st.button("⬅️ Home", key="back_home", on_click=open_page, args=("home",))
+    if page == "emoti":
+        render_emotiguide()
+    elif page == "kai":
+        render_kai()
+    elif page == "post":
+        render_digital_dna(categories)
+    else:
         render_history()
 
     st.divider()
