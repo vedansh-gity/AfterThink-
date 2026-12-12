@@ -8,6 +8,7 @@ FEATURES INCLUDED
   3. 🖼️ Picture upload  (screenshots / pictures are sent to Gemini)
   4. 🎙️ Audio           (record or upload audio; Kai can understand it directly)
   5. 💬 Kai Anywhere    (multilingual chat with image/audio attachments + Chrome helper)
+  6. 🔊 Kai speaks automatically (browser voice, no audio file to generate or play)
 
 Install:
     pip install "streamlit>=1.41" "google-genai>=3.9.0" pillow
@@ -16,13 +17,13 @@ Install:
 import io
 import re
 import json
-import wave
 import hashlib
 import zipfile
 from datetime import datetime
 from pathlib import Path
 
 import streamlit as st
+import streamlit.components.v1 as components
 from google import genai
 from google.genai import types
 from PIL import Image
@@ -45,8 +46,6 @@ HISTORY_PATH = Path(__file__).resolve().parent / "afterthink_history.json"
 API_KEY = st.secrets.get("GEMINI_API_KEY", "").strip()
 
 MODEL_NAME = st.secrets.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
-TTS_MODEL = st.secrets.get("GEMINI_TTS_MODEL", "gemini-3.8-flash-lite-tts").strip()
-TTS_VOICE = st.secrets.get("GEMINI_TTS_VOICE", "Aoede").strip()
 
 MAX_AUDIO_MB = 10
 MAX_HISTORY = 200
@@ -85,6 +84,10 @@ UI = {
         "ai_settings": "🤖 AI settings",
         "ai_on": "AI mode on ✨ (Gemini key loaded from Streamlit secrets)",
         "ai_no_key": "No GEMINI_API_KEY found in Streamlit secrets. The app uses simple keyword mode.",
+        "auto_speak": "🔊 Kai speaks replies automatically",
+        "auto_speak_help": "Kai reads each new reply out loud using your browser's voice. Nothing is recorded or saved.",
+        "kai_speak": "🔊 Kai, speak",
+        "kai_stop": "⏹️ Stop Kai's voice",
         "history_settings": "📜 History",
         "save_history": "Save history on this device (file)",
         "save_history_help": "Off by default. Only turn this on if you are the only person using this computer.",
@@ -734,6 +737,11 @@ if key_is_set:
 else:
     st.sidebar.warning(t("ai_no_key"))
 
+# Kai automatic voice (uses the browser's built-in voice, no audio file)
+auto_speak = st.sidebar.checkbox(
+    t("auto_speak"), value=True, help=t("auto_speak_help")
+)
+
 # History settings
 st.sidebar.markdown("---")
 st.sidebar.subheader(t("history_settings"))
@@ -866,41 +874,6 @@ def get_client():
     return _cached_gemini_client(api_key)
 
 
-def _pcm_to_wav_bytes(pcm_bytes: bytes, sample_rate: int = 24000, channels: int = 1, sample_width: int = 2) -> bytes:
-    """Wrap raw 16-bit signed PCM audio bytes in a standard WAV container."""
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as wf:
-        wf.setnchannels(channels)
-        wf.setsampwidth(sample_width)
-        wf.setframerate(sample_rate)
-        wf.writeframes(pcm_bytes)
-    return buf.getvalue()
-
-
-def _normalize_audio_payload(raw_bytes: bytes, mime: str):
-    """Ensure raw PCM/L16 audio has a WAV header so browsers can play it."""
-    if not isinstance(raw_bytes, (bytes, bytearray)):
-        raw_bytes = bytes(raw_bytes)
-    data = bytes(raw_bytes)
-    clean_mime = (mime or "audio/wav").split(";")[0].strip().lower()
-
-    if data.startswith(b"RIFF") and data[8:12] == b"WAVE":
-        return data, "audio/wav"
-
-    sample_rate = 24000
-    rate_match = re.search(r"rate=(\d+)", (mime or "").lower())
-    if rate_match:
-        try:
-            sample_rate = int(rate_match.group(1))
-        except ValueError:
-            sample_rate = 24000
-
-    if clean_mime in ("audio/l16", "audio/pcm", "application/octet-stream", "") or clean_mime.startswith("audio/l16") or clean_mime.startswith("audio/pcm"):
-        return _pcm_to_wav_bytes(data, sample_rate=sample_rate), "audio/wav"
-
-    return data, clean_mime
-
-
 def _image_to_part(image):
     """Convert a PIL image into a Gemini inline bytes Part."""
     if image is None:
@@ -1003,39 +976,92 @@ def ask_kai(history, image=None, audio_bytes=None, audio_mime=None):
         return None
 
 
-def speak_kai(text_to_speak):
-    """Generate speech for Kai using Gemini TTS."""
-    client = get_client()
-    if client is None or not text_to_speak.strip():
-        return None
-    try:
-        with st.spinner("Kai is preparing a voice reply..."):
-            response = client.models.generate_content(
-                model=TTS_MODEL,
-                contents=("Detect the language of the following text and speak it naturally in that same language. "
-                          "Do not translate it. Text: " + text_to_speak[:3800]),
-                config=types.GenerateContentConfig(
-                    response_modalities=["AUDIO"],
-                    speech_config=types.SpeechConfig(
-                        voice_config=types.VoiceConfig(
-                            prebuilt_voice_config=types.PrebuiltVoiceConfig(
-                                voice_name=TTS_VOICE,
-                            )
-                        )
-                    ),
-                ),
-            )
-        candidates = getattr(response, "candidates", None) or []
-        if candidates and candidates[0].content and candidates[0].content.parts:
-            for part in candidates[0].content.parts:
-                inline = getattr(part, "inline_data", None)
-                if inline and getattr(inline, "data", None):
-                    mime = getattr(inline, "mime_type", "") or "audio/wav"
-                    return _normalize_audio_payload(inline.data, mime)
-        return None
-    except Exception as error:
-        st.warning(f"Kai could not create the voice reply ({type(error).__name__}). Please try again.")
-        return None
+# ------------------------------------------------------------
+# 🔊 KAI VOICE: speaks out loud in the browser (like ChatGPT voice).
+# No audio file is generated, nothing to press play on.
+# ------------------------------------------------------------
+_SCRIPT_LANGS = [
+    (r"[\u0900-\u097F]", "hi-IN"),   # Devanagari (Hindi / Marathi)
+    (r"[\u0C80-\u0CFF]", "kn-IN"),   # Kannada
+    (r"[\u0B80-\u0BFF]", "ta-IN"),   # Tamil
+    (r"[\u0C00-\u0C7F]", "te-IN"),   # Telugu
+    (r"[\u0980-\u09FF]", "bn-IN"),   # Bengali
+]
+
+_LATIN_LANG_BY_UI = {
+    "Spanish": "es-ES",
+    "French": "fr-FR",
+    "German": "de-DE",
+    "Portuguese": "pt-BR",
+}
+
+
+def _clean_for_speech(text):
+    """Remove emojis and markdown symbols so the voice sounds natural."""
+    text = re.sub(r"[\U00010000-\U0010FFFF\u2600-\u27BF\uFE0F\u200d]", "", text or "")
+    text = re.sub(r"[*_`#>~]+", "", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:3800]
+
+
+def _guess_speech_lang(text):
+    for pattern, code in _SCRIPT_LANGS:
+        if re.search(pattern, text):
+            if code == "hi-IN" and ai_language == "Marathi":
+                return "mr-IN"
+            return code
+    if ai_language in _LATIN_LANG_BY_UI and re.search(r"[A-Za-z]", text):
+        # Latin-script text: use the selected language only if the text
+        # looks like it (accented letters), otherwise default to English.
+        if re.search(r"[áéíóúñüàâçèêëîïôùûäöß¿¡ãõ]", text.lower()):
+            return _LATIN_LANG_BY_UI[ai_language]
+    return "en-US"
+
+
+def speak_in_browser(text):
+    """Speak `text` using the browser's own voice. Empty text = stop talking."""
+    clean = _clean_for_speech(text)
+    payload = json.dumps({
+        "text": clean,
+        "lang": _guess_speech_lang(clean) if clean else "en-US",
+    })
+    components.html(
+        """
+<script>
+(function () {
+  const d = __PAYLOAD__;
+  let w = window;
+  try { if (window.parent && window.parent.speechSynthesis) { w = window.parent; } } catch (e) {}
+  const synth = w.speechSynthesis;
+  if (!synth) { return; }
+  synth.cancel();
+  if (!d.text) { return; }
+  let started = false;
+  function go() {
+    if (started) { return; }
+    started = true;
+    const u = new w.SpeechSynthesisUtterance(d.text);
+    u.lang = d.lang;
+    const base = d.lang.split('-')[0].toLowerCase();
+    const voices = synth.getVoices();
+    const v = voices.find(x => x.lang === d.lang) ||
+              voices.find(x => x.lang.toLowerCase().startsWith(base));
+    if (v) { u.voice = v; }
+    u.rate = 1.0;
+    u.pitch = 1.0;
+    synth.speak(u);
+  }
+  if (synth.getVoices().length === 0) {
+    synth.onvoiceschanged = function () { synth.onvoiceschanged = null; go(); };
+    setTimeout(go, 700);
+  } else {
+    go();
+  }
+})();
+</script>
+""".replace("__PAYLOAD__", payload),
+        height=0,
+    )
 
 
 # ------------------------------------------------------------
@@ -1509,6 +1535,10 @@ hr {
     background: linear-gradient(180deg, __C2__, __C3__);
     border-radius: 10px;
 }
+
+/* keep the invisible voice component from taking up space */
+iframe[height="0"] { display: none; }
+div[data-testid="stElementContainer"]:has(> iframe[height="0"]) { display: none; }
 </style>
 """
 
@@ -1917,6 +1947,10 @@ if kai_audio_bytes and len(kai_audio_bytes) > MAX_AUDIO_MB * 1024 * 1024:
     st.warning(t("audio_big", mb=MAX_AUDIO_MB))
     kai_audio_bytes = None
 
+# Text Kai should say out loud at the end of this run (None = nothing,
+# "" = stop talking).
+speak_now = None
+
 user_message = starter_choice or (typed.strip() if sent else "")
 if sent and not user_message and (kai_image is not None or kai_audio_bytes):
     user_message = "Please look at the attached image and/or understand the attached audio, then help me."
@@ -1948,14 +1982,15 @@ if user_message:
     attachment_note += " [audio attached]" if kai_audio_bytes and sent else ""
     log_history("f_kai", user_message + attachment_note, kai_answer.strip())
 
+    # Kai reads the new reply out loud automatically.
+    if auto_speak:
+        speak_now = kai_answer.strip()
+
 if st.session_state.kai_alert:
     st.error(t("kai_alert"))
 
 with st.chat_message("assistant", avatar="🤖"):
     st.write(t("kai_greeting"))
-
-if "kai_audio" not in st.session_state:
-    st.session_state.kai_audio = {}
 
 for message_index, chat_message in enumerate(st.session_state.kai_chat):
     is_user = chat_message["role"] == "user"
@@ -1965,19 +2000,21 @@ for message_index, chat_message in enumerate(st.session_state.kai_chat):
     ):
         st.write(chat_message["content"])
         if not is_user:
-            if st.button("🔊 Kai, speak", key=f"kai_speak_{message_index}"):
-                audio_result = speak_kai(chat_message["content"])
-                if audio_result:
-                    st.session_state.kai_audio[message_index] = audio_result
-            if message_index in st.session_state.kai_audio:
-                audio_bytes, audio_mime = st.session_state.kai_audio[message_index]
-                st.audio(audio_bytes, format=audio_mime)
+            # Replay button: speaks again instantly, no audio file created.
+            if st.button(t("kai_speak"), key=f"kai_speak_{message_index}"):
+                speak_now = chat_message["content"]
 
-if st.button(t("new_chat")):
+col_new, col_stop = st.columns(2)
+if col_new.button(t("new_chat")):
     st.session_state.kai_chat = []
     st.session_state.kai_alert = False
-    st.session_state.kai_audio = {}
+    speak_in_browser("")  # stop any voice that is still talking
     st.rerun()
+if col_stop.button(t("kai_stop")):
+    speak_now = ""
+
+if speak_now is not None:
+    speak_in_browser(speak_now)
 
 
 # FEATURE 7: USAGE HISTORY
