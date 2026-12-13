@@ -1611,6 +1611,9 @@ div[class*="st-key-tile_"] button strong { font-size: 2rem; }
 @media (max-width: 640px) {
     div[class*="st-key-tile_"] button { min-height: 130px; }
 }
+
+/* bottom strip behind the chat bar matches the theme */
+div[data-testid="stBottom"] > div { background: __C1__ !important; }
 </style>
 """
     for key, value in {"__C1__": c1, "__C2__": c2, "__C3__": c3,
@@ -2095,129 +2098,135 @@ def render_emotiguide():
 
 
 def render_kai():
-    st.info(t("kai_intro"))
+    chat = st.session_state.setdefault("kai_chat", [])
+    st.session_state.setdefault("kai_alert", False)
+    st.session_state.setdefault("kai_auto_speak", True)
 
-    if "kai_chat" not in st.session_state:
-        st.session_state.kai_chat = []
-    if "kai_alert" not in st.session_state:
-        st.session_state.kai_alert = False
-
-    # A prompt passed from the Kai Anywhere extension is placed into the chat box.
-    try:
-        extension_prompt = st.query_params.get("kai_prompt", "")
-    except Exception:
-        extension_prompt = ""
+    # A prompt passed from the Kai Anywhere extension is placed into the chat bar.
+    extension_prompt = st.query_params.get("kai_prompt", "")
     if extension_prompt and not st.session_state.get("kai_extension_prompt_loaded"):
-        st.session_state.kai_text = str(extension_prompt)[:5000]
+        st.session_state.kai_bar = str(extension_prompt)[:5000]
         st.session_state.kai_extension_prompt_loaded = True
 
-    starter_choice = None
-    starter_cols = st.columns(2)
-    for i in range(4):
-        starter_text = t(f"starter_{i}")
-        if starter_cols[i % 2].button(starter_text, key=f"kai_starter_{i}"):
-            starter_choice = starter_text
-
-    auto_speak = st.checkbox(t("auto_speak"), value=True, help=t("auto_speak_help"))
-
-    with st.form("kai_form", clear_on_submit=True):
-        typed = st.text_input(
-            t("kai_input"),
-            placeholder=t("kai_ph"),
-            key="kai_text",
-        )
-        kai_image_upload = st.file_uploader(
-            t("kai_add_image"),
-            type=["png", "jpg", "jpeg", "webp"],
-            key="kai_image_upload",
-        )
-        kai_audio_recording = st.audio_input(t("kai_record"), key="kai_audio_recording")
-        kai_audio_upload = st.file_uploader(
-            t("kai_upload"),
-            type=["wav", "mp3", "ogg", "flac", "aac", "m4a", "webm"],
-            key="kai_audio_upload",
-        )
-        sent = st.form_submit_button(t("send"))
-
-    kai_image = load_image(kai_image_upload)
-    if kai_image is not None:
-        st.image(kai_image, caption=t("kai_image_caption"), width=260)
-
-    kai_audio_source = kai_audio_recording or kai_audio_upload
-    kai_audio_bytes = kai_audio_source.getvalue() if kai_audio_source is not None else None
-    kai_audio_mime = getattr(kai_audio_source, "type", None) if kai_audio_source is not None else None
-    if kai_audio_bytes and len(kai_audio_bytes) > MAX_AUDIO_MB * 1024 * 1024:
-        st.warning(t("audio_big", mb=MAX_AUDIO_MB))
-        kai_audio_bytes = None
-
-    # Text Kai should say out loud at the end of this run (None = nothing,
-    # "" = stop talking).
-    speak_now = None
-
-    user_message = starter_choice or (typed.strip() if sent else "")
-    if sent and not user_message and (kai_image is not None or kai_audio_bytes):
-        user_message = "Please look at the attached image and/or understand the attached audio, then help me."
-
-    if user_message:
-        if is_crisis(user_message):
-            st.session_state.kai_alert = True
-
-        st.session_state.kai_chat.append(
-            {"role": "user", "content": user_message}
-        )
-
-        if not API_KEY:
-            kai_answer = t("kai_need_key")
-        else:
-            kai_answer = ask_kai(
-                st.session_state.kai_chat,
-                image=kai_image if sent else None,
-                audio_bytes=kai_audio_bytes if sent else None,
-                audio_mime=kai_audio_mime if sent else None,
-            )
-            if kai_answer is None:
-                kai_answer = t("kai_fail")
-
-        st.session_state.kai_chat.append(
-            {"role": "assistant", "content": kai_answer.strip()}
-        )
-        attachment_note = " [image attached]" if kai_image is not None and sent else ""
-        attachment_note += " [audio attached]" if kai_audio_bytes and sent else ""
-        log_history("f_kai", user_message + attachment_note, kai_answer.strip())
-
-        # Kai reads the new reply out loud automatically.
-        if auto_speak:
-            speak_now = kai_answer.strip()
-
-    if st.session_state.kai_alert:
-        st.error(t("kai_alert"))
+    # Outside any column or container, so Streamlit pins it to the bottom.
+    # The + button adds a picture or audio file; the mic records.
+    sent = st.chat_input(
+        t("kai_input"),
+        key="kai_bar",
+        accept_file="multiple",
+        file_type=KAI_IMAGE_TYPES + KAI_AUDIO_TYPES,
+        accept_audio=True,
+        max_upload_size=MAX_AUDIO_MB,
+    )
 
     with st.chat_message("assistant", avatar="🤖"):
         st.write(t("kai_greeting"))
 
-    for message_index, chat_message in enumerate(st.session_state.kai_chat):
-        is_user = chat_message["role"] == "user"
-        with st.chat_message(
-            "user" if is_user else "assistant",
-            avatar="🧒" if is_user else "🤖"
-        ):
-            st.write(chat_message["content"])
-            if not is_user:
-                # Replay button: speaks again instantly, no audio file created.
-                if st.button(t("kai_speak"), key=f"kai_speak_{message_index}"):
-                    speak_now = chat_message["content"]
+    # Suggestions are shown only before the conversation starts
+    starter_choice = None
+    starters = st.empty()
+    if not chat and not sent:
+        with starters.container():
+            st.info(t("kai_intro"))
+            columns = st.columns(2)
+            for i in range(4):
+                text = t(f"starter_{i}")
+                if columns[i % 2].button(text, key=f"kai_starter_{i}",
+                                         use_container_width=True):
+                    starter_choice = text
+    if starter_choice:
+        starters.empty()
 
-    col_new, col_stop = st.columns(2)
-    if col_new.button(t("new_chat")):
-        st.session_state.kai_chat = []
-        st.session_state.kai_alert = False
-        speak_in_browser("")  # stop any voice that is still talking
-        st.rerun()
+    speak_now = None  # text to read aloud ("" = stop talking)
+    for index, message in enumerate(chat):
+        speak_now = show_kai_message(index, message) or speak_now
+
+    # ---------------- a new message ----------------
+    text, image, image_bytes, audio = starter_choice or "", None, None, None
+    if sent:
+        text = (sent.text or "").strip()
+        audio = sent.audio
+        for file in sent.files:
+            extension = file.name.rsplit(".", 1)[-1].lower()
+            if extension in KAI_IMAGE_TYPES:
+                image, image_bytes = load_image(file), file.getvalue()
+            else:
+                audio = audio or file
+
+    audio_bytes = audio.getvalue() if audio is not None else None
+    audio_mime = getattr(audio, "type", None) or "audio/wav"
+    if audio_bytes and len(audio_bytes) > MAX_AUDIO_MB * 1024 * 1024:
+        st.warning(t("audio_big", mb=MAX_AUDIO_MB))
+        audio_bytes = None
+
+    if text or image is not None or audio_bytes:
+        if is_crisis(text):
+            st.session_state.kai_alert = True
+
+        tags = [t("tag_image")] if image is not None else []
+        tags += [f"[{t('voice_tag')}]"] if audio_bytes else []
+        question = {
+            "role": "user",
+            "content": text or ("Please look at the attached image and/or "
+                                "understand the attached audio, then help me."),
+            "shown": text,
+            "image": image_bytes,
+            "tags": tags,
+        }
+        chat.append(question)
+        show_kai_message(len(chat) - 1, question)
+
+        if not API_KEY:
+            answer = t("kai_need_key")
+        else:
+            answer = ask_kai(chat, image=image, audio_bytes=audio_bytes,
+                             audio_mime=audio_mime) or t("kai_fail")
+
+        reply = {"role": "assistant", "content": answer.strip()}
+        chat.append(reply)
+        show_kai_message(len(chat) - 1, reply)
+        log_history("f_kai", " ".join([text, *tags]).strip(),
+                    reply["content"])
+        if st.session_state.get("kai_auto_speak", True):
+            speak_now = reply["content"]
+
+    if st.session_state.kai_alert:
+        st.error(t("kai_alert"))
+
+    col_new, col_stop, col_auto = st.columns([1, 1, 2])
+    col_new.button(t("new_chat"), on_click=new_kai_chat)
     if col_stop.button(t("kai_stop")):
         speak_now = ""
+    col_auto.checkbox(t("auto_speak"), key="kai_auto_speak",
+                      help=t("auto_speak_help"))
 
     if speak_now is not None:
         speak_in_browser(speak_now)
+
+
+def show_kai_message(index, message):
+    """Draw one bubble. Returns the text if its speak button was pressed."""
+    is_user = message["role"] == "user"
+    with st.chat_message(message["role"], avatar="🧒" if is_user else "🤖"):
+        if message.get("image"):
+            st.image(message["image"], width=260)
+        shown = message.get("shown", message["content"])
+        if shown:
+            st.write(shown)
+        if message.get("tags"):
+            st.caption(" · ".join(message["tags"]))
+        if not is_user and st.button(t("kai_speak"), key=f"kai_speak_{index}"):
+            return message["content"]
+    return None
+
+
+def new_kai_chat():
+    st.session_state.kai_chat = []
+    st.session_state.kai_alert = False
+
+
+KAI_IMAGE_TYPES = ["png", "jpg", "jpeg", "webp"]
+KAI_AUDIO_TYPES = ["wav", "mp3", "ogg", "flac", "aac", "m4a", "webm"]
 
 
 def render_digital_dna(categories):
@@ -2324,7 +2333,7 @@ def render_home():
 
 def main():
     # Keep these values when their page is closed (Streamlit drops them otherwise).
-    for key in ("situation_text", "dna_post", "persist_history"):
+    for key in ("situation_text", "dna_post", "persist_history", "kai_auto_speak"):
         if key in st.session_state:
             st.session_state[key] = st.session_state[key]
 
@@ -2359,8 +2368,9 @@ def main():
     else:
         render_history()
 
-    st.divider()
-    st.caption(t("footer_cap"))
+    if page != "kai":  # the chat bar takes the bottom of Kai's page
+        st.divider()
+        st.caption(t("footer_cap"))
 
 
 main()
