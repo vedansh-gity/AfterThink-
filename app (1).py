@@ -25,7 +25,8 @@ import json
 import time
 import hashlib
 import zipfile
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from pathlib import Path
 
 import streamlit as st
@@ -844,10 +845,19 @@ def init_history():
         st.session_state.history_loaded_from_file = True
 
 
+def local_now():
+    """Current time where the visitor is (the server itself runs on UTC)."""
+    try:
+        zone = ZoneInfo(st.context.timezone or "Asia/Kolkata")
+    except Exception:
+        zone = timezone(timedelta(hours=5, minutes=30))  # India time
+    return datetime.now(zone)
+
+
 def log_history(feature, user_input, output):
     """Store a text-only record of what the user did."""
     st.session_state.history.append({
-        "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "time": local_now().strftime("%Y-%m-%d %H:%M"),
         "feature": feature,
         "language": st.session_state.get("lang_display", "English"),
         "input": (user_input or "")[:400],
