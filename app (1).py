@@ -22,6 +22,7 @@ import io
 from concurrent.futures import ThreadPoolExecutor
 import re
 import json
+import time
 import hashlib
 import zipfile
 from datetime import datetime
@@ -626,6 +627,13 @@ UI = {
 
 # Strings that are translated automatically for every language
 UI["English"].update({
+    "name_emoti": "EmotiGuide",
+    "name_kai": "ChatWithKai",
+    "name_post": "BeforeYouPost",
+    "name_history": "MyHistory",
+    "name_dna": "Digital DNA",
+    "tr_busy": "Translating...",
+    "tr_warn": "Translation is unavailable right now, so some text is in English.",
     "motto": "Think Safer. Surf Safer. Be Safer.",
     "btn_home": "⬅️ Home",
     "tile_emoti": "Human Bridge, LIFECAST AI, Emotion Radar",
@@ -645,7 +653,7 @@ for _name in sorted(GOOGLE_CODES):
         LANGUAGES[_name.title()] = _name.title()
 
 # Words that must stay as they are during translation
-KEEP = re.compile(r"\{\w+\}|AfterThink AI|LIFECAST AI|Digital DNA|Kai\b|Gemini|Chrome")
+KEEP = re.compile(r"\{\w+\}|AfterThink AI|LIFECAST AI|Kai\b|Gemini|Chrome")
 
 
 def translate_one(text, code):
@@ -666,29 +674,106 @@ def translate_one(text, code):
     return result or text
 
 
-@st.cache_data(persist="disk", show_spinner=False)
-def translate_strings(code, items):
-    """items is a tuple of (key, English text). Saved to disk after first use."""
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        results = pool.map(lambda item: translate_one(item[1], code), items)
-        return {key: text for (key, _), text in zip(items, results)}
+@st.cache_resource
+def translation_store():
+    """Finished translations, shared by all visitors: {language: {key: text}}."""
+    return {}
+
+
+def gemini_translate(language, missing):
+    """First choice: Gemini sees whole groups of text, so it reads naturally."""
+    client = get_client()
+    if client is None:
+        return {}
+    # Safety phrases go separately, so a refusal there cannot block the menus
+    ui = [item for item in missing if not item[0].startswith("crisis_")]
+    safety = [item for item in missing if item[0].startswith("crisis_")]
+    groups = [ui[n:n + 70] for n in range(0, len(ui), 70)] + [safety]
+
+    result = {}
+    for group in groups:
+        if not group:
+            continue
+        english = dict(group)
+        try:
+            reply = client.models.generate_content(
+                model=MODEL_NAME,
+                contents=(
+                    f"You are localising an online-safety app for young people "
+                    f"into {language}. Translate every value of this JSON into "
+                    f"simple, natural, everyday {language}, as a native speaker "
+                    "would say it, not word for word. The keys show where each "
+                    "text is used: btn_ is a button, ph_ or _ph is an example "
+                    "hint, w_ is a word to detect in posts, crisis_ is a phrase "
+                    "to detect so that help can be offered. Keep keys, emojis, "
+                    "markdown, numbers, {placeholders} and the names AfterThink "
+                    "AI and Kai unchanged. Reply with JSON only.\n"
+                    + json.dumps(english, ensure_ascii=False)),
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json"),
+            )
+            data = json.loads(reply.text)
+            result.update({
+                key: text for key, text in data.items()
+                if key in english and isinstance(text, str) and text.strip()
+                and all(mark in text
+                        for mark in re.findall(r"\{\w+\}", english[key]))
+            })
+        except Exception:
+            continue  # the backup translator fills this group
+    return result
+
+
+def google_translate(code, missing):
+    """Backup: deep-translator. Keeps whatever succeeds."""
+    def attempt(item):
+        try:
+            text = translate_one(item[1], code)
+        except Exception:
+            return item[0], None
+        return item[0], text
+
+    # Test one string first, so a blocked service does not cost many requests
+    first = attempt(missing[0])
+    if first[1] is None:
+        return {}
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = [first, *pool.map(attempt, missing[1:])]
+    return {key: text for key, text in results if text}
 
 
 def load_translations():
-    """Prepare whatever the chosen language does not already have."""
+    """Fill in whatever the chosen language does not already have."""
     lang = st.session_state.get("lang_display", "English")
     st.session_state.auto_ui = {}
-    if lang == "English" or st.session_state.get("failed_lang") == lang:
+    if lang == "English":
         return
-    missing = tuple((key, text) for key, text in UI["English"].items()
-                    if key not in UI.get(lang, {}))
-    try:
-        with st.spinner("Translating..."):
-            st.session_state.auto_ui = translate_strings(
-                GOOGLE_CODES[LANGUAGES[lang].lower()], missing)
-    except Exception:
-        st.session_state.failed_lang = lang
-        st.warning("Translation is unavailable right now, so some text is in English.")
+    done = translation_store().setdefault(lang, {})
+    st.session_state.auto_ui = done
+    missing = [(key, text) for key, text in UI["English"].items()
+               if key not in UI.get(lang, {}) and key not in done
+               and not key.startswith("crisis_")]
+    missing += [(key, text) for key, text in UI["English"].items()
+                if key.startswith("crisis_") and key not in done]
+    failed = translation_store().setdefault("_failed", {})
+    if missing and time.time() - failed.get(lang, 0) < 60:  # don't hammer
+        st.warning(UI.get(lang, {}).get("tr_warn") or UI["English"]["tr_warn"])
+        return
+    if not missing:
+        return
+
+    with st.spinner(UI.get(lang, {}).get("tr_busy", "Translating...")):
+        language = LANGUAGES[lang]
+        done.update(gemini_translate(language, missing))
+        rest = [item for item in missing if item[0] not in done]
+        if rest:
+            done.update(google_translate(GOOGLE_CODES[language.lower()], rest))
+
+    # Warn only if something people can actually see is still in English
+    if any(key not in done and not key.startswith(("crisis_", "w_"))
+           for key, _ in missing):
+        failed[lang] = time.time()
+        st.warning(UI.get(lang, {}).get("tr_warn") or UI["English"]["tr_warn"])
 
 
 # ============================================================
@@ -1512,6 +1597,205 @@ UI["English"].update({"opt_" + n: n for n in [*THEMES, *FILTERS]})
 UI["English"].update({"w_" + w: w for words in DNA_WORDS.values() for w in words})
 
 
+# Ready-made translations: these need no internet at all
+UI["ಕನ್ನಡ"].update({
+    'ext_caption': 'ಇತರ ವೆಬ್\u200cಸೈಟ್\u200cಗಳಲ್ಲಿ ಕೈ ಬಳಸಲು ಕ್ರೋಮ್ ಸಂಗಾತಿಯನ್ನು ಸ್ಥಾಪಿಸಿ.',
+    'ext_button': '⬇️ ಕೈ ಕ್ರೋಮ್ ಎಕ್ಸ್\u200cಟೆನ್ಶನ್ ಪಡೆಯಿರಿ',
+    'ext_help': 'ಡೌನ್\u200cಲೋಡ್ ಮಾಡಿದ ನಂತರ, ಕ್ರೋಮ್\u200cನಲ್ಲಿ ಲೋಡ್ ಮಾಡಲು ಜೊತೆಗಿರುವ README ಅನುಸರಿಸಿ.',
+    'kai_add_image': '🖼️ ಕೈಗೆ ಚಿತ್ರ ಸೇರಿಸಿ (ಐಚ್ಛಿಕ)',
+    'kai_record': '🎙️ ಕೈಗಾಗಿ ಧ್ವನಿ ರೆಕಾರ್ಡ್ ಮಾಡಿ (ಐಚ್ಛಿಕ)',
+    'kai_upload': 'ಅಥವಾ ಆಡಿಯೋ ಫೈಲ್ ಅಪ್\u200cಲೋಡ್ ಮಾಡಿ / ಎಳೆದು ಬಿಡಿ',
+    'kai_image_caption': 'ಕೈಗೆ ಸೇರಿಸಿದ ಚಿತ್ರ',
+    'auto_speak': '🔊 ಕೈ ಉತ್ತರಗಳನ್ನು ತಾನಾಗಿಯೇ ಓದಲಿ',
+    'auto_speak_help': 'ಕೈ ಪ್ರತಿ ಹೊಸ ಉತ್ತರವನ್ನು ನಿಮ್ಮ ಬ್ರೌಸರ್ ಧ್ವನಿಯಲ್ಲಿ ಓದುತ್ತದೆ. ಏನನ್ನೂ ರೆಕಾರ್ಡ್ ಅಥವಾ ಉಳಿಸಲಾಗುವುದಿಲ್ಲ.',
+    'kai_speak': '🔊 ಕೈ, ಮಾತನಾಡು',
+    'kai_stop': '⏹️ ಕೈ ಧ್ವನಿ ನಿಲ್ಲಿಸಿ',
+    'motto': 'ಸುರಕ್ಷಿತವಾಗಿ ಯೋಚಿಸಿ. ಸುರಕ್ಷಿತವಾಗಿ ಬ್ರೌಸ್ ಮಾಡಿ. ಸುರಕ್ಷಿತವಾಗಿರಿ.',
+    'btn_home': '⬅️ ಮುಖಪುಟ',
+    'name_emoti': 'ಭಾವನಾ ಮಾರ್ಗದರ್ಶಿ',
+    'name_kai': 'ಕೈ ಜೊತೆ ಮಾತು',
+    'name_post': 'ಪೋಸ್ಟ್ ಮಾಡುವ ಮುನ್ನ',
+    'name_history': 'ನನ್ನ ಇತಿಹಾಸ',
+    'name_dna': 'ಡಿಜಿಟಲ್ ಡಿಎನ್ಎ',
+    'tile_emoti': 'ಹ್ಯೂಮನ್ ಬ್ರಿಡ್ಜ್, ಲೈಫ್\u200cಕಾಸ್ಟ್ AI, ಎಮೋಷನ್ ರಾಡಾರ್',
+    'tile_kai': 'ನಿಮ್ಮ AI ಗೆಳೆಯ ಕೈ ಜೊತೆ ಮಾತನಾಡಿ',
+    'tile_post': 'ಡಿಜಿಟಲ್ ಡಿಎನ್ಎ',
+    'tile_history': 'ನೀವು ಮೊದಲು ಪರಿಶೀಲಿಸಿದ್ದನ್ನು ನೋಡಿ',
+    'tr_busy': 'ಅನುವಾದಿಸಲಾಗುತ್ತಿದೆ...',
+    'tr_warn': 'ಅನುವಾದ ಈಗ ಲಭ್ಯವಿಲ್ಲ, ಆದ್ದರಿಂದ ಕೆಲವು ಪಠ್ಯ ಇಂಗ್ಲಿಷ್\u200cನಲ್ಲಿದೆ.',
+    'opt_Aurora': 'ಅರೋರಾ',
+    'opt_Sunset': 'ಸೂರ್ಯಾಸ್ತ',
+    'opt_Ocean': 'ಸಾಗರ',
+    'opt_Midnight': 'ಮಧ್ಯರಾತ್ರಿ',
+    'opt_Cyberpunk': 'ಸೈಬರ್\u200cಪಂಕ್',
+    'opt_Emerald': 'ಪಚ್ಚೆ',
+    'opt_Galaxy': 'ನಕ್ಷತ್ರಪುಂಜ',
+    'opt_Fire': 'ಅಗ್ನಿ',
+    'opt_Candy Night': 'ಕ್ಯಾಂಡಿ ರಾತ್ರಿ',
+    'opt_None': 'ಯಾವುದೂ ಇಲ್ಲ',
+    'opt_Soft glow': 'ಮೃದು ಹೊಳಪು',
+    'opt_Dreamy (hue shift)': 'ಕನಸಿನಂತೆ (ಬಣ್ಣ ಬದಲಾವಣೆ)',
+    'opt_Calm (muted)': 'ಶಾಂತ (ಮಂದ)',
+    'opt_Vivid': 'ಗಾಢ',
+    'w_password': 'ಪಾಸ್\u200cವರ್ಡ್',
+    'w_otp': 'ಒಟಿಪಿ',
+    'w_pin': 'ಪಿನ್',
+    'w_phone number': 'ಫೋನ್ ನಂಬರ್',
+    'w_address': 'ವಿಳಾಸ',
+    'w_email': 'ಇಮೇಲ್',
+    'w_school': 'ಶಾಲೆ',
+    'w_location': 'ಸ್ಥಳ',
+    'w_college': 'ಕಾಲೇಜು',
+})
+UI["हिन्दी"].update({
+    'ext_caption': 'दूसरी वेबसाइटों पर काई का उपयोग करने के लिए क्रोम साथी इंस्टॉल करें।',
+    'ext_button': '⬇️ काई क्रोम एक्सटेंशन पाएँ',
+    'ext_help': 'डाउनलोड के बाद, क्रोम में लोड करने के लिए साथ दी गई README का पालन करें।',
+    'kai_add_image': '🖼️ काई के लिए चित्र जोड़ें (वैकल्पिक)',
+    'kai_record': '🎙️ काई के लिए आवाज़ रिकॉर्ड करें (वैकल्पिक)',
+    'kai_upload': 'या ऑडियो फ़ाइल अपलोड करें / खींचकर छोड़ें',
+    'kai_image_caption': 'काई से जुड़ा चित्र',
+    'auto_speak': '🔊 काई जवाब अपने-आप बोले',
+    'auto_speak_help': 'काई हर नया जवाब आपके ब्राउज़र की आवाज़ में पढ़ता है। कुछ भी रिकॉर्ड या सेव नहीं होता।',
+    'kai_speak': '🔊 काई, बोलो',
+    'kai_stop': '⏹️ काई की आवाज़ रोकें',
+    'motto': 'सुरक्षित सोचें। सुरक्षित सर्फ़ करें। सुरक्षित रहें।',
+    'btn_home': '⬅️ होम',
+    'name_emoti': 'भावना मार्गदर्शक',
+    'name_kai': 'काई से बातचीत',
+    'name_post': 'पोस्ट करने से पहले',
+    'name_history': 'मेरा इतिहास',
+    'name_dna': 'डिजिटल डीएनए',
+    'tile_emoti': 'ह्यूमन ब्रिज, लाइफ़कास्ट AI, इमोशन रडार',
+    'tile_kai': 'अपने AI दोस्त काई से बात करें',
+    'tile_post': 'डिजिटल डीएनए',
+    'tile_history': 'देखें आपने पहले क्या जाँचा था',
+    'tr_busy': 'अनुवाद हो रहा है...',
+    'tr_warn': 'अनुवाद अभी उपलब्ध नहीं है, इसलिए कुछ पाठ अंग्रेज़ी में है।',
+    'opt_Aurora': 'ऑरोरा',
+    'opt_Sunset': 'सूर्यास्त',
+    'opt_Ocean': 'महासागर',
+    'opt_Midnight': 'आधी रात',
+    'opt_Cyberpunk': 'साइबरपंक',
+    'opt_Emerald': 'पन्ना',
+    'opt_Galaxy': 'आकाशगंगा',
+    'opt_Fire': 'अग्नि',
+    'opt_Candy Night': 'कैंडी रात',
+    'opt_None': 'कोई नहीं',
+    'opt_Soft glow': 'हल्की चमक',
+    'opt_Dreamy (hue shift)': 'स्वप्निल (रंग बदलाव)',
+    'opt_Calm (muted)': 'शांत (हल्का)',
+    'opt_Vivid': 'चटकीला',
+    'w_password': 'पासवर्ड',
+    'w_otp': 'ओटीपी',
+    'w_pin': 'पिन',
+    'w_phone number': 'फ़ोन नंबर',
+    'w_address': 'पता',
+    'w_email': 'ईमेल',
+    'w_school': 'स्कूल',
+    'w_location': 'स्थान',
+    'w_college': 'कॉलेज',
+})
+UI["Español"].update({
+    'ext_caption': 'Instala el complemento de Chrome para usar Kai en otros sitios web.',
+    'ext_button': '⬇️ Obtener la extensión Kai para Chrome',
+    'ext_help': 'Después de descargarla, sigue el README incluido para cargarla en Chrome.',
+    'kai_add_image': '🖼️ Añadir una imagen para Kai (opcional)',
+    'kai_record': '🎙️ Grabar audio para Kai (opcional)',
+    'kai_upload': 'O sube / arrastra un archivo de audio',
+    'kai_image_caption': 'Imagen adjunta para Kai',
+    'auto_speak': '🔊 Kai lee las respuestas automáticamente',
+    'auto_speak_help': 'Kai lee cada respuesta nueva con la voz de tu navegador. No se graba ni se guarda nada.',
+    'kai_speak': '🔊 Kai, habla',
+    'kai_stop': '⏹️ Detener la voz de Kai',
+    'motto': 'Piensa seguro. Navega seguro. Mantente seguro.',
+    'btn_home': '⬅️ Inicio',
+    'name_emoti': 'Guía Emocional',
+    'name_kai': 'Chatea con Kai',
+    'name_post': 'Antes de publicar',
+    'name_history': 'Mi historial',
+    'name_dna': 'ADN digital',
+    'tile_emoti': 'Puente Humano, LIFECAST AI, Radar de Emociones',
+    'tile_kai': 'Habla con Kai, tu compañero de IA',
+    'tile_post': 'ADN digital',
+    'tile_history': 'Mira lo que revisaste antes',
+    'tr_busy': 'Traduciendo...',
+    'tr_warn': 'La traducción no está disponible ahora, así que parte del texto está en inglés.',
+    'opt_Aurora': 'Aurora boreal',
+    'opt_Sunset': 'Atardecer',
+    'opt_Ocean': 'Océano',
+    'opt_Midnight': 'Medianoche',
+    'opt_Cyberpunk': 'Ciberpunk',
+    'opt_Emerald': 'Esmeralda',
+    'opt_Galaxy': 'Galaxia',
+    'opt_Fire': 'Fuego',
+    'opt_Candy Night': 'Noche de caramelo',
+    'opt_None': 'Ninguno',
+    'opt_Soft glow': 'Brillo suave',
+    'opt_Dreamy (hue shift)': 'De ensueño (cambio de tono)',
+    'opt_Calm (muted)': 'Calma (atenuado)',
+    'opt_Vivid': 'Vívido',
+    'w_password': 'contraseña',
+    'w_otp': 'código OTP',
+    'w_pin': 'PIN',
+    'w_phone number': 'número de teléfono',
+    'w_address': 'dirección',
+    'w_email': 'correo electrónico',
+    'w_school': 'escuela',
+    'w_location': 'ubicación',
+    'w_college': 'universidad',
+})
+UI["Français"].update({
+    'ext_caption': "Installez le compagnon Chrome pour utiliser Kai sur d'autres sites web.",
+    'ext_button': "⬇️ Obtenir l'extension Kai pour Chrome",
+    'ext_help': 'Après le téléchargement, suivez le fichier README inclus pour la charger dans Chrome.',
+    'kai_add_image': '🖼️ Ajouter une image pour Kai (facultatif)',
+    'kai_record': '🎙️ Enregistrer un audio pour Kai (facultatif)',
+    'kai_upload': 'Ou importez / glissez-déposez un fichier audio',
+    'kai_image_caption': 'Image jointe pour Kai',
+    'auto_speak': '🔊 Kai lit les réponses automatiquement',
+    'auto_speak_help': "Kai lit chaque nouvelle réponse avec la voix de votre navigateur. Rien n'est enregistré ni sauvegardé.",
+    'kai_speak': '🔊 Kai, parle',
+    'kai_stop': '⏹️ Arrêter la voix de Kai',
+    'motto': 'Pensez prudemment. Naviguez prudemment. Restez en sécurité.',
+    'btn_home': '⬅️ Accueil',
+    'name_emoti': 'Guide des émotions',
+    'name_kai': 'Discuter avec Kai',
+    'name_post': 'Avant de publier',
+    'name_history': 'Mon historique',
+    'name_dna': 'ADN numérique',
+    'tile_emoti': 'Pont Humain, LIFECAST AI, Radar des émotions',
+    'tile_kai': 'Parlez à Kai, votre compagnon IA',
+    'tile_post': 'ADN numérique',
+    'tile_history': 'Revoyez ce que vous avez vérifié',
+    'tr_busy': 'Traduction en cours...',
+    'tr_warn': 'La traduction est indisponible pour le moment, une partie du texte reste en anglais.',
+    'opt_Aurora': 'Aurore',
+    'opt_Sunset': 'Coucher de soleil',
+    'opt_Ocean': 'Océan',
+    'opt_Midnight': 'Minuit',
+    'opt_Cyberpunk': 'Cyberpunk',
+    'opt_Emerald': 'Émeraude',
+    'opt_Galaxy': 'Galaxie',
+    'opt_Fire': 'Feu',
+    'opt_Candy Night': 'Nuit bonbon',
+    'opt_None': 'Aucun',
+    'opt_Soft glow': 'Lueur douce',
+    'opt_Dreamy (hue shift)': 'Onirique (teinte décalée)',
+    'opt_Calm (muted)': 'Calme (atténué)',
+    'opt_Vivid': 'Éclatant',
+    'w_password': 'mot de passe',
+    'w_otp': 'code OTP',
+    'w_pin': 'code PIN',
+    'w_phone number': 'numéro de téléphone',
+    'w_address': 'adresse',
+    'w_email': 'e-mail',
+    'w_school': 'école',
+    'w_location': 'localisation',
+    'w_college': 'université',
+})
+
+
 def render_history():
     st.header(t("history"))
     st.checkbox(t("save_history"), key="persist_history",
@@ -1907,7 +2191,7 @@ def render_kai():
 
 
 def render_digital_dna(categories):
-    st.header("🔐 Digital DNA")
+    st.header("🔐 " + t("name_dna"))
 
     post = st.text_area(
         t("sample_post"),
@@ -1996,10 +2280,10 @@ def open_page(page):
 def render_home():
     """Four large tiles: two on each row."""
     tiles = [
-        ("emoti", "💜 EmotiGuide", t("tile_emoti")),
-        ("kai", "💬 ChatWithKai", t("tile_kai")),
-        ("post", "🔐 BeforeYouPost", t("tile_post")),
-        ("history", "📜 MyHistory", t("tile_history")),
+        ("emoti", "💜 " + t("name_emoti"), t("tile_emoti")),
+        ("kai", "💬 " + t("name_kai"), t("tile_kai")),
+        ("post", "🔐 " + t("name_post"), t("tile_post")),
+        ("history", "📜 " + t("name_history"), t("tile_history")),
     ]
     for row in (tiles[:2], tiles[2:]):
         for column, (page, name, about) in zip(st.columns(2), row):
