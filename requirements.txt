@@ -1,3 +1,4 @@
-streamlit>=1.39
+streamlit>=1.68.0
 google-genai>=3.9.0
+deep-translator>=1.11.4
 pillow
