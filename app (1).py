@@ -1139,6 +1139,7 @@ def speak_in_browser(text):
     payload = json.dumps({
         "text": clean,
         "lang": _guess_speech_lang(clean) if clean else "en-US",
+        "run": time.time(),
     })
     components.html(
         """
@@ -2200,6 +2201,8 @@ def render_kai():
     col_auto.checkbox(t("auto_speak"), key="kai_auto_speak",
                       help=t("auto_speak_help"))
 
+    if st.session_state.pop("kai_silence", False) and speak_now is None:
+        speak_now = ""
     if speak_now is not None:
         speak_in_browser(speak_now)
 
@@ -2223,6 +2226,7 @@ def show_kai_message(index, message):
 def new_kai_chat():
     st.session_state.kai_chat = []
     st.session_state.kai_alert = False
+    st.session_state.kai_silence = True
 
 
 KAI_IMAGE_TYPES = ["png", "jpg", "jpeg", "webp"]
@@ -2354,6 +2358,11 @@ def main():
         st.warning(t("ai_no_key"))
 
     page = st.session_state.page
+    if page == "kai":
+        st.session_state.kai_was_open = True
+    elif st.session_state.pop("kai_was_open", False):
+        speak_in_browser("")
+
     if page == "home":
         render_home()
         return
