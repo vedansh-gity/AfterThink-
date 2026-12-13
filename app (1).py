@@ -940,6 +940,24 @@ def _image_to_part(image):
     return types.Part.from_bytes(data=buffer.getvalue(), mime_type="image/jpeg")
 
 
+def plain_text(reply):
+    """Remove code fences / JSON wrapping the AI sometimes adds to a reply."""
+    text = (reply or "").strip()
+    if "{" in text and (text.startswith(("{", "```")) or "```json" in text):
+        start, end = text.find("{"), text.rfind("}")
+        body = text[start:end + 1]
+        try:
+            data = json.loads(body, strict=False)
+            values = [v for v in data.values() if isinstance(v, str)]
+            if values:
+                return "\n\n".join(values).strip()
+        except (ValueError, AttributeError):
+            found = re.search(r':\s*"((?:\\.|[^"\\])*)"', text)
+            if found:
+                return found.group(1).strip()
+    return re.sub(r"^```\w*\s*|\s*```$", "", text).strip()
+
+
 def ask_ai(prompt, as_json=False, image=None):
     """Send a prompt and optional picture to Gemini. Returns text or None."""
     client = get_client()
@@ -963,7 +981,9 @@ def ask_ai(prompt, as_json=False, image=None):
                 contents=contents,
                 config=config,
             )
-        return (response.text or "").strip()
+        if as_json:
+            return (response.text or "").strip()
+        return plain_text(response.text)
     except Exception as error:
         st.warning(t("ai_unavailable", err=type(error).__name__))
         return None
@@ -1027,7 +1047,7 @@ def ask_kai(history, image=None, audio_bytes=None, audio_mime=None):
                 contents=gemini_contents,
                 config=config,
             )
-        return (response.text or "").strip()
+        return plain_text(response.text)
     except Exception as error:
         st.warning(t("kai_problem", err=type(error).__name__))
         return None
@@ -1913,7 +1933,7 @@ def human_bridge(situation, situation_image, recorded, uploaded):
             f"\"{full_situation}\"\n\n"
             "Write ONE short, respectful, calm message they could send in "
             "reply that sets a clear boundary without being rude or "
-            f"escalating. {lang_note()} Return only the message text.",
+            f"escalating. {lang_note()} Return only the message text, with no JSON and no code blocks.",
             image=situation_image,
         )
 
