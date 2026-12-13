@@ -14,11 +14,12 @@ FILE ORDER
   6. Chrome extension   7. Styling   8. Sidebar   9. Main screen
 
 Install:
-    pip install "streamlit>=1.68.0" "google-genai>=3.9.0" pillow
+    pip install "streamlit>=1.68.0" "google-genai>=3.9.0" pillow deep-translator
 """
 
 
 import io
+from concurrent.futures import ThreadPoolExecutor
 import re
 import json
 import hashlib
@@ -27,6 +28,7 @@ from datetime import datetime
 from pathlib import Path
 
 import streamlit as st
+from deep_translator import GoogleTranslator
 import streamlit.components.v1 as components
 from google import genai
 from google.genai import types
@@ -622,13 +624,82 @@ UI = {
 }
 
 
+# Strings that are translated automatically for every language
+UI["English"].update({
+    "motto": "Think Safer. Surf Safer. Be Safer.",
+    "btn_home": "⬅️ Home",
+    "tile_emoti": "Human Bridge, LIFECAST AI, Emotion Radar",
+    "tile_kai": "Talk to Kai, your AI buddy",
+    "tile_post": "Digital DNA",
+    "tile_history": "See what you checked earlier",
+})
+
+CRISIS_ENGLISH = 8  # the first entries of KAI_CRISIS_WORDS are English
+UI["English"].update({f"crisis_{i}": phrase for i, phrase
+                      in enumerate(KAI_CRISIS_WORDS[:CRISIS_ENGLISH])})
+
+# Every language Google Translate supports, after the hand-written ones
+GOOGLE_CODES = GoogleTranslator().get_supported_languages(as_dict=True)
+for _name in sorted(GOOGLE_CODES):
+    if _name.title() not in LANGUAGES.values():
+        LANGUAGES[_name.title()] = _name.title()
+
+# Words that must stay as they are during translation
+KEEP = re.compile(r"\{\w+\}|AfterThink AI|LIFECAST AI|Digital DNA|Kai\b|Gemini|Chrome")
+
+
+def translate_one(text, code):
+    """Translate one string while protecting names and {placeholders}."""
+    kept = []
+
+    def hide(match):
+        kept.append(match.group(0))
+        return "{%d}" % (len(kept) - 1)
+
+    result = GoogleTranslator(source="en", target=code).translate(
+        KEEP.sub(hide, text))
+    for number, original in enumerate(kept):
+        token = "{%d}" % number
+        if not result or token not in result:
+            return text  # damaged in translation: keep English
+        result = result.replace(token, original)
+    return result or text
+
+
+@st.cache_data(persist="disk", show_spinner=False)
+def translate_strings(code, items):
+    """items is a tuple of (key, English text). Saved to disk after first use."""
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = pool.map(lambda item: translate_one(item[1], code), items)
+        return {key: text for (key, _), text in zip(items, results)}
+
+
+def load_translations():
+    """Prepare whatever the chosen language does not already have."""
+    lang = st.session_state.get("lang_display", "English")
+    st.session_state.auto_ui = {}
+    if lang == "English" or st.session_state.get("failed_lang") == lang:
+        return
+    missing = tuple((key, text) for key, text in UI["English"].items()
+                    if key not in UI.get(lang, {}))
+    try:
+        with st.spinner("Translating..."):
+            st.session_state.auto_ui = translate_strings(
+                GOOGLE_CODES[LANGUAGES[lang].lower()], missing)
+    except Exception:
+        st.session_state.failed_lang = lang
+        st.warning("Translation is unavailable right now, so some text is in English.")
+
+
 # ============================================================
 # 3. HELPERS: language, safety, history, text, media
 # ============================================================
 def t(key, **kwargs):
     """Translate a UI string (falls back to English if missing)."""
     lang = st.session_state.get("lang_display", "English")
-    text = UI.get(lang, {}).get(key) or UI["English"].get(key, key)
+    text = (UI.get(lang, {}).get(key)
+            or st.session_state.get("auto_ui", {}).get(key)
+            or UI["English"].get(key, key))
     return text.format(**kwargs) if kwargs else text
 
 
@@ -644,7 +715,9 @@ def lang_note():
 
 def is_crisis(text):
     low = (text or "").lower()
-    return any(word in low for word in KAI_CRISIS_WORDS)
+    # also check the phrases auto-translated into the chosen language
+    extra = [t(f"crisis_{i}").lower() for i in range(CRISIS_ENGLISH)]
+    return any(word in low for word in KAI_CRISIS_WORDS + extra)
 
 
 def show_crisis_if_needed(text):
@@ -939,6 +1012,9 @@ def _guess_speech_lang(text):
         # looks like it (accented letters), otherwise default to English.
         if re.search(r"[áéíóúñüàâçèêëîïôùûäöß¿¡ãõ]", text.lower()):
             return _LATIN_LANG_BY_UI[ai_language()]
+    if ai_language() not in ("English", "Hindi", "Kannada", "Tamil", "Telugu",
+                             "Bengali", "Marathi", *_LATIN_LANG_BY_UI):
+        return GOOGLE_CODES[ai_language().lower()]
     return "en-US"
 
 
@@ -1432,6 +1508,10 @@ div[class*="st-key-tile_"] button strong { font-size: 2rem; }
 # ============================================================
 # 8. SIDEBAR
 # ============================================================
+UI["English"].update({"opt_" + n: n for n in [*THEMES, *FILTERS]})
+UI["English"].update({"w_" + w: w for words in DNA_WORDS.values() for w in words})
+
+
 def render_history():
     st.header(t("history"))
     st.checkbox(t("save_history"), key="persist_history",
@@ -1488,8 +1568,10 @@ def render_sidebar():
     with colour_box:
         st.divider()
         st.subheader(t("colour"))
-        theme = st.selectbox(t("gradient_theme"), list(THEMES))
-        visual_filter = st.selectbox(t("visual_filter"), list(FILTERS))
+        theme = st.selectbox(t("gradient_theme"), list(THEMES),
+                             format_func=lambda n: t("opt_" + n))
+        visual_filter = st.selectbox(t("visual_filter"), list(FILTERS),
+                                     format_func=lambda n: t("opt_" + n))
         blur_cards = st.checkbox(t("frosted"), value=True)
     apply_style(theme, visual_filter, blur_cards)
 
@@ -1501,7 +1583,7 @@ def render_sidebar():
             format_func=lambda k: t("cat_" + k),
         )
         for category in categories:
-            st.caption(f"**{t('cat_' + category)}:** {', '.join(DNA_WORDS[category])}")
+            st.caption(f"**{t('cat_' + category)}:** {', '.join(t('w_' + w) for w in DNA_WORDS[category])}")
 
     return categories
 
@@ -1851,8 +1933,9 @@ def render_digital_dna(categories):
             found = []
             for category in categories:
                 for word in DNA_WORDS[category]:
-                    if word in post.lower():
-                        found.append(word)
+                    local = t("w_" + word)
+                    if word in post.lower() or local.lower() in post.lower():
+                        found.append(local)
 
             ai_result = ask_ai_json(
                 "Review this sample social media post and/or attached screenshot "
@@ -1913,10 +1996,10 @@ def open_page(page):
 def render_home():
     """Four large tiles: two on each row."""
     tiles = [
-        ("emoti", "💜 EmotiGuide", "Human Bridge, LIFECAST AI, Emotion Radar"),
-        ("kai", "💬 ChatWithKai", "Talk to Kai, your AI buddy"),
-        ("post", "🔐 BeforeYouPost", "Digital DNA"),
-        ("history", "📜 MyHistory", "See what you checked earlier"),
+        ("emoti", "💜 EmotiGuide", t("tile_emoti")),
+        ("kai", "💬 ChatWithKai", t("tile_kai")),
+        ("post", "🔐 BeforeYouPost", t("tile_post")),
+        ("history", "📜 MyHistory", t("tile_history")),
     ]
     for row in (tiles[:2], tiles[2:]):
         for column, (page, name, about) in zip(st.columns(2), row):
@@ -1935,12 +2018,13 @@ def main():
     if "page" not in st.session_state:
         st.session_state.page = "kai" if st.query_params.get("kai_prompt") else "home"
 
+    load_translations()
     categories = render_sidebar()
     init_history()
 
     st.markdown(
         '<div class="hero"><h1>🛡️ AfterThink AI</h1>'
-        '<p>Think Safer. Surf Safer. Be Safer.</p></div>',
+        f'<p>{t("motto")}</p></div>',
         unsafe_allow_html=True,
     )
     if not API_KEY:
@@ -1951,7 +2035,7 @@ def main():
         render_home()
         return
 
-    st.button("⬅️ Home", key="back_home", on_click=open_page, args=("home",))
+    st.button(t("btn_home"), key="back_home", on_click=open_page, args=("home",))
     if page == "emoti":
         render_emotiguide()
     elif page == "kai":
