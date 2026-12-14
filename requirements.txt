@@ -1,5 +1,9 @@
+tzdata
 streamlit>=1.68.0
 google-genai>=3.9.0
-deep-translator>=1.11.4
 pillow
-tzdata
+deep-translator
+presidio-analyzer
+presidio-anonymizer
+spacy>=3.8.0,<3.9.0
+en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
