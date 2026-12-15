@@ -1,35 +1,3 @@
-"""
-AFTERTHINK AI 
-
-LAYOUT
-  Main screen : EmotiGuide (Human Bridge, LIFECAST AI, Emotion Radar)
-                ChatWithKai (Kai)
-                BeforeYouPost (Digital DNA)
-                MyHistory (usage history)
-                Shown as tiles; click one to open it.
-  Sidebar     : Extension, Language, Web colour, Digital DNA words,
-                Privacy shield (Presidio)
-
-FILE ORDER
-  1. Settings   2. Translations   3. Helpers   4. Gemini   5. Kai voice
-  6. Chrome extension   7. Styling   8. Sidebar   9. Main screen
-
-Install:
-    pip install "streamlit>=1.68.0" "google-genai>=3.9.0" pillow deep-translator
-    pip install presidio-analyzer presidio-anonymizer spacy
-    python -m spacy download en_core_web_sm
-
-requirements.txt (Streamlit Cloud):
-    streamlit>=1.68.0
-    google-genai>=3.9.0
-    pillow
-    deep-translator
-    presidio-analyzer
-    presidio-anonymizer
-    spacy>=3.8.0,<3.9.0
-    en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
-"""
-
 
 import io
 from concurrent.futures import ThreadPoolExecutor
