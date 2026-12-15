@@ -1,4 +1,3 @@
-
 import io
 from concurrent.futures import ThreadPoolExecutor
 import re
@@ -145,30 +144,8 @@ def mask_text(text, matches, label=None):
 st.set_page_config(page_title="AfterThink AI", page_icon="🛡️", layout="wide")
 
 HISTORY_PATH = Path(__file__).resolve().parent / "afterthink_history.json"
-# Streamlit Community Cloud reads these values from App settings > Secrets.
-# Local development reads .streamlit/secrets.toml. Missing secrets are allowed;
-# the app will show its built-in no-key message instead of crashing.
-# Four Gemini models, in priority order. All use the SAME Google Gemini API key.
-DEFAULT_GEMINI_MODELS = [
-    "gemini-3.8-flash",
-    "gemini-3.7-flash",
-    "gemini-3.6-flash",
-    "gemini-3.5-flash-lite",
-]
-try:
-    API_KEY = str(st.secrets.get("GEMINI_API_KEY", "")).strip()
-    configured_models = st.secrets.get("GEMINI_MODELS", DEFAULT_GEMINI_MODELS)
-    if isinstance(configured_models, str):
-        configured_models = [part.strip() for part in configured_models.split(",")]
-    GEMINI_MODELS = [str(model).strip() for model in configured_models if str(model).strip()]
-    GEMINI_MODELS = list(dict.fromkeys(GEMINI_MODELS))[:4]
-    if not GEMINI_MODELS:
-        GEMINI_MODELS = DEFAULT_GEMINI_MODELS.copy()
-    MODEL_NAME = GEMINI_MODELS[0]
-except Exception:
-    API_KEY = ""
-    GEMINI_MODELS = DEFAULT_GEMINI_MODELS.copy()
-    MODEL_NAME = GEMINI_MODELS[0]
+API_KEY = st.secrets.get("GEMINI_API_KEY", "").strip()
+MODEL_NAME = st.secrets.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
 MAX_AUDIO_MB = 10
 MAX_HISTORY = 200
 FEATURE_KEYS = ["f_bridge", "f_lifecast", "f_emotion", "f_kai", "f_dna"]
@@ -818,7 +795,7 @@ def gemini_translate(language, missing):
             continue
         english = dict(group)
         try:
-            reply = gemini_generate(client,
+            reply = client.models.generate_content(
                 model=MODEL_NAME,
                 contents=(
                     f"You are localising an online-safety app for young people "
@@ -1086,53 +1063,6 @@ def get_client():
     return _cached_gemini_client(API_KEY)
 
 
-def gemini_generate(client, **kwargs):
-    """Try up to four Gemini models in order using one Gemini API key.
-
-    Temporary failures and unavailable model IDs move to the next Gemini model.
-    Authentication and malformed-request errors stop immediately because
-    switching models cannot fix those configuration/input problems.
-    """
-    retry_markers = (
-        "429", "500", "502", "503", "504", "529", "resource_exhausted",
-        "unavailable", "internal", "deadline_exceeded", "timeout",
-        "timed out", "temporarily unavailable", "connection reset",
-        "connection error", "service unavailable", "not found", "404",
-        "model not found", "unsupported model",
-    )
-    stop_markers = (
-        "401", "403", "unauthorized", "permission_denied", "api key",
-        "invalid_argument", "400 bad request",
-    )
-
-    last_error = None
-    request_kwargs = dict(kwargs)
-    # A caller may pass a model explicitly; the configured four-model list
-    # remains authoritative so every feature uses the same failover order.
-    models = GEMINI_MODELS or [request_kwargs.pop("model", MODEL_NAME)]
-    request_kwargs.pop("model", None)
-
-    for model in models[:4]:
-        for attempt in range(2):
-            try:
-                return client.models.generate_content(model=model, **request_kwargs)
-            except Exception as error:
-                last_error = error
-                message = f"{type(error).__name__}: {error}".lower()
-                if any(marker in message for marker in stop_markers):
-                    raise
-                is_retryable = any(marker in message for marker in retry_markers)
-                # Retry transient errors once on the same model, then fail over.
-                if is_retryable and attempt == 0:
-                    time.sleep(0.8)
-                    continue
-                break
-
-    if last_error is not None:
-        raise last_error
-    raise RuntimeError("No Gemini models are configured.")
-
-
 def _image_to_part(image):
     """Convert a PIL image into a Gemini inline bytes Part."""
     if image is None:
@@ -1178,7 +1108,7 @@ def ask_ai(prompt, as_json=False, image=None):
             response_mime_type="application/json" if as_json else "text/plain",
         )
         with st.spinner(t("thinking")):
-            response = gemini_generate(client,
+            response = client.models.generate_content(
                 model=MODEL_NAME,
                 contents=contents,
                 config=config,
@@ -1244,7 +1174,7 @@ def ask_kai(history, image=None, audio_bytes=None, audio_mime=None):
             temperature=0.8,
         )
         with st.spinner(t("kai_typing")):
-            response = gemini_generate(client,
+            response = client.models.generate_content(
                 model=MODEL_NAME,
                 contents=gemini_contents,
                 config=config,
@@ -1266,7 +1196,7 @@ def transcribe(audio_bytes, mime):
         return cache[digest]
     try:
         with st.spinner(t("transcribing")):
-            response = gemini_generate(client,
+            response = client.models.generate_content(
                 model=MODEL_NAME,
                 contents=[
                     types.Part.from_bytes(data=audio_bytes, mime_type=mime),
