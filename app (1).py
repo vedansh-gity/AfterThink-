@@ -18,9 +18,7 @@ from google.genai import types
 from PIL import Image
 
 
-# ============================================================
-# PRIVACY SHIELD (Microsoft Presidio: analyzer + anonymizer)
-# ============================================================
+
 try:
     from presidio_analyzer import (
         AnalyzerEngine, Pattern, PatternRecognizer, RecognizerRegistry,
@@ -143,9 +141,7 @@ def mask_text(text, matches, label=None):
         return text
 
 
-# ============================================================
-# 1. SETTINGS
-# ============================================================
+
 st.set_page_config(page_title="AfterThink AI", page_icon="🛡️", layout="wide")
 
 HISTORY_PATH = Path(__file__).resolve().parent / "afterthink_history.json"
@@ -178,7 +174,7 @@ KAI_PROMPT = (
     "You are Kai, a friendly, calm AI buddy inside the AFTERTHINK AI "
     "website. You help kids and teens stay safe online: cyberbullying, "
     "scams, passwords, privacy, peer pressure, and feeling left out or "
-    "upset. You are an AI, not a doctor or therapist; say so if asked. "
+    "upset.
     "Use simple, kind language and short sentences that a 10-year-old can "
     "understand. First listen and say you understand. Never blame or shame. "
     "Give 1 or 2 small, safe ideas at a time (pause, do not reply, block "
@@ -205,9 +201,7 @@ KAI_CRISIS_WORDS = [
     "veux mourir", "me faire du mal", "chantage", "me suicider",
 ]
 
-# ============================================================
-# 2. TRANSLATIONS
-# ============================================================
+
 LANGUAGES = {
     "English": "English",
     "हिन्दी": "Hindi",
